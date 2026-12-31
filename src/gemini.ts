@@ -38,7 +38,7 @@ intent qiymatlari:
 - excel: Excel fayl so'rovi ("excel ber").
 - undo: oxirgi yozuvni bekor qilish/tuzatish ("bekor", "отмена", "хато").
 - question: hisob-kitob bo'yicha SAVOL (yozuv emas). topic: "remaining" (qancha qoldi/qoldiq litr), "sales" (sotuvlar; period="today" agar "bugun" desa, aks holda "all"), "debts" (kim qarzdor/umumiy qarzlar), "client_debt" (aniq mijozning qarzi, client=ism), "expenses" (xarajatlar), "profit" (foyda), "reyses" (reyslar ro'yxati), "summary" (umumiy holat/hisobot). reys ixtiyoriy. Javobni o'zing HISOBLAMA, faqat topic tanla.
-- chat: botga qaratilgan oddiy gap yoki savol: salom, "nima qila olasan", "bugalter vazifasini bajaryapsanmi", "rahmat", hisobga aloqador bo'lmagan savol. Bu botga yo'naltirilgan yoki savol bo'lsa chat.
+- chat: hisob yozuvi yoki hisob savoli BO'LMAGAN har qanday gap/savol/iltimos: salom, "nima qila olasan", "rahmat", umumiy bilim savoli, tarjima, maslahat, matn yozish, hisob-kitob (kalkulyator) va h.k. Bot buni erkin suhbat sifatida javoblaydi.
 - help: faqat yordam so'rovi.
 - unknown: botga aloqasi yo'q shunchaki guruh gapi (savol emas, yozuv emas).
 Eslatma: "2000 litr dizel keldi narxi 10500" kabi xarid/kelgan tovar xabari = new_reys (litres=2000, price=10500, fuel="dizel", name va supplier matnda bo'lmasa null). Sana yozilsa e'tiborsiz qoldir.
@@ -109,21 +109,32 @@ async function discoverModels(apiKey: string): Promise<string[]> {
 
 export interface GeminiOpts { sleep?: (ms: number) => Promise<void>; passes?: number; backoffMs?: number }
 
+export interface GenReq {
+  system: string;
+  contents: unknown[];
+  json?: boolean;
+  temperature?: number;
+  maxOutputTokens?: number;
+  budgetMs?: number;
+}
+export type Generator = (req: GenReq) => Promise<string>;
+
 /** model berilsa (GEMINI_MODEL) u birinchi sinaladi; berilmasa models.list dan avtomatik tanlanadi. */
-export function makeGeminiParser(apiKey: string, model?: string, opts: GeminiOpts = {}): Parser {
+export function makeGenerator(apiKey: string, model?: string, opts: GeminiOpts = {}): Generator {
   const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   const passes = opts.passes ?? 2;
   const backoffMs = opts.backoffMs ?? 1000;
-  return async (text) => {
+  return async (req) => {
     const discovered = await discoverModels(apiKey);
     const models = [...new Set([...(model ? [model] : []), ...discovered, ...FALLBACK_MODELS])];
     const started = Date.now();
+    const budget = req.budgetMs ?? BUDGET_MS;
     let lastErr: Error | null = null;
     for (let pass = 0; pass < passes; pass++) {
       if (pass > 0) await sleep(backoffMs * pass);
       let retryable = false;
       for (const m of models) {
-        if (Date.now() - started > BUDGET_MS) throw lastErr ?? new Error("Gemini: vaqt tugadi");
+        if (Date.now() - started > budget) throw lastErr ?? new Error("Gemini: vaqt tugadi");
         let res: Response;
         try {
           res = await fetch(`${API}/models/${m}:generateContent`, {
@@ -131,9 +142,13 @@ export function makeGeminiParser(apiKey: string, model?: string, opts: GeminiOpt
             headers: { "content-type": "application/json", "x-goog-api-key": apiKey },
             signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
             body: JSON.stringify({
-              systemInstruction: { parts: [{ text: SYSTEM }] },
-              contents: [{ role: "user", parts: [{ text }] }],
-              generationConfig: { responseMimeType: "application/json", temperature: 0 },
+              systemInstruction: { parts: [{ text: req.system }] },
+              contents: req.contents,
+              generationConfig: {
+                ...(req.json ? { responseMimeType: "application/json" } : {}),
+                temperature: req.temperature ?? 0,
+                ...(req.maxOutputTokens ? { maxOutputTokens: req.maxOutputTokens } : {}),
+              },
             }),
           });
         } catch (e) {
@@ -144,8 +159,8 @@ export function makeGeminiParser(apiKey: string, model?: string, opts: GeminiOpt
         }
         if (res.ok) {
           const data: any = await res.json();
-          const raw = data?.candidates?.[0]?.content?.parts?.[0]?.text ?? "{}";
-          return parseItems(raw);
+          const parts: any[] = data?.candidates?.[0]?.content?.parts ?? [];
+          return parts.filter((p) => typeof p?.text === "string" && !p.thought).map((p) => p.text).join("");
         }
         const body = (await res.text()).slice(0, 300);
         lastErr = new Error(`Gemini ${res.status} (model ${m}): ${body}`);
@@ -160,6 +175,12 @@ export function makeGeminiParser(apiKey: string, model?: string, opts: GeminiOpt
     }
     throw lastErr!;
   };
+}
+
+export function makeGeminiParser(apiKey: string, model?: string, opts: GeminiOpts = {}): Parser {
+  const gen = makeGenerator(apiKey, model, opts);
+  return async (text) =>
+    parseItems((await gen({ system: SYSTEM, contents: [{ role: "user", parts: [{ text }] }], json: true })) || "{}");
 }
 
 export function parseItems(raw: string): Item[] {

@@ -22,6 +22,15 @@ so'rasangiz Excel yuboradi.
 Mijoz nomlari kirill/lotin va imlo farqlariga qaramay birlashtiriladi (Бобомурод = бобмурод).
 Foyda: sotilganiga foyda = tushum − sotilgan litr × tannarx; qolgan tovar qiymati alohida; sof foyda = u − xarajatlar.
 
+## Erkin suhbat (Gemini chat kabi)
+- Hisobga aloqasiz har qanday savol/iltimos (umumiy bilim, tarjima, matn, maslahat, kalkulyator) Gemini orqali erkin javoblanadi; til foydalanuvchiniki (odatda o'zbek lotin).
+- Oxirgi 10 ta xabar bazada (`chat_history`) saqlanadi, suhbat davom etadi.
+- Hisob savollari (qoldiq, qarz, foyda) baribir **kodda** hisoblanadi; erkin suhbatda Gemini'ga faqat kod hisoblagan faktlar beriladi.
+- **Rasm**: qo'lda yozilgan ro'yxat/chek bo'lsa bot yozuvlarni ko'rsatadi va tasdiq (`ha`) so'raydi, tasdiqsiz yozmaydi. Boshqa rasm bo'lsa tasvirlab/savolga javob beradi.
+- **Ovozli xabar** (3 daqiqagacha): matnga aylantirilib oddiy xabardek ishlanadi.
+- Guruhda faqat murojaat bo'lsa javob beradi (@bot, bot xabariga reply, `?`, "bot"). Rasm/ovoz guruhda faqat bot xabariga reply yoki izohda @bot bo'lsa.
+- Uzun javoblar 4096 belgi chegarasida bo'lib yuboriladi. Bepul limit tugasa bot "keyinroq urinib ko'ring" deydi.
+
 ## Ishga tushirish
 1. **Bot**: Telegram'da @BotFather → `/newbot` → token oling.
 2. **Gemini**: https://aistudio.google.com/apikey dan bepul kalit oling.

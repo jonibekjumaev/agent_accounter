@@ -1,4 +1,5 @@
 import { clientDebts, expenseTotals, fmt, netProfit, saleTotal, summarizeReys } from "./calc.js";
+import { ledgerFacts, mdToHtml, HISTORY_LIMIT, type Chatter, type Media, type Vision } from "./chat.js";
 import { buildWorkbook } from "./excel.js";
 import type { Item, Parser } from "./gemini.js";
 import { nameKey, resolveClient } from "./names.js";
@@ -37,9 +38,33 @@ function findReys(list: Reys[], q: string | null | undefined): Reys | null {
   return list.find((r) => k && (nameKey(r.name) === k || nameKey(r.name).includes(k) || k.includes(nameKey(r.name)))) ?? null;
 }
 
-export async function handleText(repo: Repo, parse: Parser, chat: string, text: string, opts: { quiet?: boolean; addressed?: boolean } = {}): Promise<Reply> {
+export interface TextOpts { quiet?: boolean; addressed?: boolean; chatter?: Chatter }
+
+const YES = /^(ha|xa|ҳа|ха|да|ok|okay|ок|yes|tasdiq|togri|to'g'ri|тўғри|\+|👍)[\s.!]*$/i;
+const NO = /^(yo'q|yoq|йўқ|йук|нет|no|bekor|бекор|отмена|-)[\s.!]*$/i;
+const plain = (h: string) => h.replace(/<[^>]+>/g, "").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
+
+export async function handleText(repo: Repo, parse: Parser, chat: string, text: string, opts: TextOpts = {}): Promise<Reply> {
+  const r = await route(repo, parse, chat, text, opts);
+  if (opts.chatter && r.text) {
+    // qisqa suhbat xotirasi (oxirgi xabarlar bazada); xotira xatosi javobni buzmasin
+    try {
+      await repo.addHistory(chat, { role: "user", text: text.slice(0, 1500) });
+      await repo.addHistory(chat, { role: "model", text: plain(r.text).slice(0, 1500) });
+    } catch (e) { console.error("history xato:", e instanceof Error ? e.message : e); }
+  }
+  return r;
+}
+
+async function route(repo: Repo, parse: Parser, chat: string, text: string, opts: TextOpts): Promise<Reply> {
   const pending = await repo.getPending(chat);
-  if (pending) {
+  if (pending?.ask === "confirm") {
+    await repo.setPending(chat, null);
+    const t = text.trim();
+    if (YES.test(t)) return applyConfirmed(repo, chat, pending.items as Item[]);
+    if (NO.test(t)) return { text: "Bekor qilindi, hech narsa yozilmadi." };
+    // boshqa gap: tasdiqlanmagan yozuvlar tashlanadi, xabar odatdagidek ishlanadi
+  } else if (pending) {
     const open = (await repo.reyses(chat)).filter((r) => r.status === "open");
     const chosen = findReys(open, text);
     await repo.setPending(chat, null);
@@ -48,12 +73,15 @@ export async function handleText(repo: Repo, parse: Parser, chat: string, text: 
   let items: Item[];
   try { items = await parse(text); }
   catch (e) { console.error("parse error:", e instanceof Error ? e.message : e); return { text: "Kechirasiz, matnni tushunishda xatolik chiqdi. Qaytadan yozing." }; }
-  if (opts.quiet && items.every((i) => i.intent === "unknown" || i.intent === "help")) {
+  const talk = (i: Item) => i.intent === "chat" || i.intent === "unknown";
+  if (opts.quiet && items.every((i) => talk(i) || i.intent === "help")) {
     // Savol yoki botga qaratilgan gap bo'lsa hech qachon jim turmaymiz.
-    if (opts.addressed || looksAddressed(text)) return { text: CHAT };
-    return { text: "" };
+    if (!(opts.addressed || looksAddressed(text))) return { text: "" };
+    if (!opts.chatter) return { text: CHAT };
   }
-  if (!items.length) return { text: "Tushunmadim. /help ni bosing." };
+  if (opts.chatter && items.length && items.every(talk)) return freeChat(repo, opts.chatter, chat, text);
+  if (items.some((i) => !talk(i))) items = items.filter((i) => !talk(i)); // yozuv + suhbat aralash bo'lsa yozuvlar bajariladi
+  if (!items.length) return opts.chatter ? freeChat(repo, opts.chatter, chat, text) : { text: "Tushunmadim. /help ni bosing." };
   const out: string[] = [];
   let file: Reply["file"];
   for (const it of items) {
@@ -62,6 +90,65 @@ export async function handleText(repo: Repo, parse: Parser, chat: string, text: 
     if (r.file) file = r.file;
   }
   return { text: out.join("\n\n"), file };
+}
+
+const BUSY = "Hozir javob bera olmayapman (Gemini bepul limiti yoki tarmoq xatosi). Bir daqiqadan keyin qayta yozing.";
+
+/** Erkin suhbat: oxirgi xabarlar + kod hisoblagan hisob faktlari bilan Gemini javobi. */
+async function freeChat(repo: Repo, chatter: Chatter, chat: string, text: string, image?: Media): Promise<Reply> {
+  try {
+    const [history, facts] = await Promise.all([repo.history(chat, HISTORY_LIMIT), ledgerFacts(repo, chat)]);
+    const answer = (await chatter({ history, text, facts, image })).trim();
+    if (!answer) return { text: "Javob olinmadi. Savolni boshqacha yozib ko'ring." };
+    return { text: mdToHtml(answer) };
+  } catch (e) {
+    console.error("chat xato:", e instanceof Error ? e.message : e);
+    return { text: BUSY };
+  }
+}
+
+const payLabel = (p?: string | null) => (p === "cash" ? "naqd" : p === "debt" ? "qarz" : "to'lov turi yo'q ❓");
+
+function describeItem(it: Item): string {
+  const l = num(it.litres), p = num(it.price), a = num(it.amount);
+  switch (it.intent) {
+    case "sale": return `• Sotuv: ${it.client ?? "?"}, ${l !== null ? fmt(l) : "?"} lt × ${p !== null ? fmt(p) : "?"}${l && p ? ` = ${fmt(saleTotal(l, p))}` : ""} (${payLabel(it.pay)})`;
+    case "payment": return `• To'lov: ${it.client ?? "?"} ${a !== null ? fmt(a) : "?"} ${it.currency === "USD" ? "$" : "so'm"}`;
+    case "expense": return `• Xarajat: ${it.name ?? "?"} ${a !== null ? fmt(a) : "?"}${it.isDebt ? " (qarz)" : ""}`;
+    default: return `• Yangi reys: ${it.name ?? it.supplier ?? "?"}, ${l !== null ? fmt(l) : "?"} lt × ${p !== null ? fmt(p) : "?"}`;
+  }
+}
+
+async function applyConfirmed(repo: Repo, chat: string, items: Item[]): Promise<Reply> {
+  const out: string[] = [];
+  for (let i = 0; i < items.length; i++) {
+    out.push((await applyItem(repo, chat, items[i])).text);
+    if (await repo.getPending(chat)) { // reys so'rab to'xtadi: qolganlarini yozmaymiz
+      const rest = items.length - i - 1;
+      if (rest > 0) out.push(`⚠️ Qolgan ${rest} ta yozuv yozilmadi. Reysni tanlagach rasmni qayta yuboring.`);
+      break;
+    }
+  }
+  return { text: out.join("\n\n") };
+}
+
+/** Rasm: yozuv bo'lsa ko'rsatib tasdiq so'raydi (hech narsa tasdiqsiz yozilmaydi); bo'lmasa oddiy javob. */
+export async function handlePhoto(repo: Repo, vision: Vision, chat: string, img: Media, caption: string): Promise<Reply> {
+  let res: { items: Item[]; answer: string };
+  try { res = await vision(img, caption); }
+  catch (e) { console.error("vision xato:", e instanceof Error ? e.message : e); return { text: "Rasmni hozir o'qib bo'lmadi (Gemini limiti yoki tarmoq). Birozdan keyin qayta yuboring." }; }
+  let reply: Reply;
+  if (res.items.length) {
+    await repo.setPending(chat, { items: res.items, ask: "confirm" });
+    reply = { text: `📷 Rasmdan ${res.items.length} ta yozuv topdim:\n${res.items.map(describeItem).join("\n")}\n\nTo'g'rimi? Yozib qo'yish uchun <b>ha</b> deng, bekor qilish uchun <b>yo'q</b>.` };
+  } else {
+    reply = { text: res.answer.trim() ? mdToHtml(res.answer.trim()) : "Rasmda hisob yozuvi topolmadim." };
+  }
+  try {
+    await repo.addHistory(chat, { role: "user", text: `[rasm yuborildi] ${caption}`.slice(0, 1500) });
+    await repo.addHistory(chat, { role: "model", text: plain(reply.text).slice(0, 1500) });
+  } catch (e) { console.error("history xato:", e instanceof Error ? e.message : e); }
+  return reply;
 }
 
 async function applyItem(repo: Repo, chat: string, it: Item): Promise<Reply> {

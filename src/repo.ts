@@ -1,6 +1,7 @@
 import type { Expense, Payment, Reys, Sale } from "./types.js";
 
-export interface Pending { item: unknown; ask: "reys" }
+export type Pending = { item: unknown; ask: "reys" } | { items: unknown[]; ask: "confirm" };
+export interface HistoryMsg { role: "user" | "model"; text: string }
 
 export interface Repo {
   reyses(chat: string): Promise<Reys[]>;
@@ -16,6 +17,9 @@ export interface Repo {
   undoLast(chat: string): Promise<string | null>;
   getPending(chat: string): Promise<Pending | null>;
   setPending(chat: string, p: Pending | null): Promise<void>;
+  /** Oxirgi `limit` ta suhbat xabari (eskisi oldin) */
+  history(chat: string, limit: number): Promise<HistoryMsg[]>;
+  addHistory(chat: string, m: HistoryMsg): Promise<void>;
 }
 
 /** Test va lokal sinov uchun xotiradagi repo */
@@ -26,6 +30,7 @@ export class MemoryRepo implements Repo {
   private P: (Payment & { chat: string; t: number })[] = [];
   private E: (Expense & { chat: string; t: number })[] = [];
   private pend = new Map<string, Pending>();
+  private H = new Map<string, HistoryMsg[]>();
   async reyses(c: string) { return this.R.filter((x) => x.chat === c); }
   async addReys(c: string, r: Omit<Reys, "id" | "status">) { const x = { ...r, id: ++this.seq, status: "open" as const, chat: c }; this.R.push(x); return x; }
   async closeReys(c: string, id: number) { const r = this.R.find((x) => x.id === id && x.chat === c); if (r) r.status = "closed"; }
@@ -49,4 +54,6 @@ export class MemoryRepo implements Repo {
   }
   async getPending(c: string) { return this.pend.get(c) ?? null; }
   async setPending(c: string, p: Pending | null) { if (p) this.pend.set(c, p); else this.pend.delete(c); }
+  async history(c: string, limit: number) { return (this.H.get(c) ?? []).slice(-limit); }
+  async addHistory(c: string, m: HistoryMsg) { this.H.set(c, [...(this.H.get(c) ?? []), m].slice(-50)); }
 }
