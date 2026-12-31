@@ -16,6 +16,18 @@ const HELP = `Salom! Men hisobchi botman. Oddiy yozing:
 • Oxirgisini bekor qilish: <i>bekor</i>
 • Excel: <i>excel ber</i>`;
 
+const CHAT = `Ha, men sizning hisobchingiz (bugalter) man 🧾 Hisobni yuritaman, sonlarni kod hisoblaydi, xatosiz.
+<b>Yozuv:</b> sotuv <i>Амак хаво 330 лт 15000 карз</i>, kirim <i>Янги рейс Хаётбек 2872 лт 15000</i>, xarajat <i>ремонт 50000</i>, qarz to'lovi <i>Али 2 млн берди</i>.
+<b>Savol:</b> <i>qancha qoldi?</i>, <i>bugun qancha sotildi?</i>, <i>kim qarzdor?</i>, <i>Али qancha qarz?</i>, <i>xarajat qancha?</i>, <i>foyda qancha?</i>
+<b>Fayl:</b> <i>excel ber</i> — hisobot Excel'da. Xato yozsangiz: <i>bekor</i>.`;
+
+/** Savolga o'xshaydimi yoki botga qaratilganmi (Gemini "unknown" desa ham jim turmaymiz). */
+export function looksAddressed(text: string, botUsername?: string): boolean {
+  if (/\?/.test(text)) return true;
+  if (botUsername && text.toLowerCase().includes("@" + botUsername.toLowerCase())) return true;
+  return /(^|\s)(hisobchi|хисобчи|бот|bot)(\s|[,.!?]|$)/i.test(text);
+}
+
 const num = (v: unknown): number | null => (typeof v === "number" && isFinite(v) ? v : null);
 
 function findReys(list: Reys[], q: string | null | undefined): Reys | null {
@@ -25,7 +37,7 @@ function findReys(list: Reys[], q: string | null | undefined): Reys | null {
   return list.find((r) => k && (nameKey(r.name) === k || nameKey(r.name).includes(k) || k.includes(nameKey(r.name)))) ?? null;
 }
 
-export async function handleText(repo: Repo, parse: Parser, chat: string, text: string, opts: { quiet?: boolean } = {}): Promise<Reply> {
+export async function handleText(repo: Repo, parse: Parser, chat: string, text: string, opts: { quiet?: boolean; addressed?: boolean } = {}): Promise<Reply> {
   const pending = await repo.getPending(chat);
   if (pending) {
     const open = (await repo.reyses(chat)).filter((r) => r.status === "open");
@@ -36,7 +48,11 @@ export async function handleText(repo: Repo, parse: Parser, chat: string, text: 
   let items: Item[];
   try { items = await parse(text); }
   catch (e) { console.error("parse error:", e instanceof Error ? e.message : e); return { text: "Kechirasiz, matnni tushunishda xatolik chiqdi. Qaytadan yozing." }; }
-  if (opts.quiet && items.every((i) => i.intent === "unknown" || i.intent === "help")) return { text: "" };
+  if (opts.quiet && items.every((i) => i.intent === "unknown" || i.intent === "help")) {
+    // Savol yoki botga qaratilgan gap bo'lsa hech qachon jim turmaymiz.
+    if (opts.addressed || looksAddressed(text)) return { text: CHAT };
+    return { text: "" };
+  }
   if (!items.length) return { text: "Tushunmadim. /help ni bosing." };
   const out: string[] = [];
   let file: Reply["file"];
@@ -54,6 +70,8 @@ async function applyItem(repo: Repo, chat: string, it: Item): Promise<Reply> {
 
   switch (it.intent) {
     case "help": return { text: HELP };
+    case "chat": return { text: CHAT };
+    case "question": return answerQuestion(repo, chat, it, all, open);
     case "unknown": return { text: "Men hisob-kitob botiman. Masalan: <i>Янги рейс 2000 лт 10500</i>, <i>Али 100 лт 15000 нахт</i> yoki <i>qoldiq</i>. Batafsil: /help" };
 
     case "new_reys": {
@@ -142,4 +160,53 @@ async function applyItem(repo: Repo, chat: string, it: Item): Promise<Reply> {
     }
   }
   return { text: HELP };
+}
+
+const todayKey = (d: Date) => new Date(d.getTime() + 5 * 3600_000).toISOString().slice(0, 10); // Toshkent UTC+5
+
+/** Savollarga javob: barcha sonlar kodda hisoblanadi, Gemini faqat mavzuni tanlaydi. */
+async function answerQuestion(repo: Repo, chat: string, it: Item, all: Reys[], open: Reys[]): Promise<Reply> {
+  const topic = it.topic ?? "summary";
+  const sales = await repo.sales(chat);
+  switch (topic) {
+    case "remaining": {
+      const list = it.reys ? [findReys(all, it.reys)].filter(Boolean) as Reys[] : open;
+      if (!list.length) return { text: "Ochiq reys yo'q." };
+      const lines = list.map((r) => { const s = summarizeReys(r, sales); return `<b>${r.name}</b>: xarid ${fmt(r.litres)} lt, sotildi ${fmt(s.soldLitres)}, <b>qoldi ${fmt(s.remainingLitres)} lt</b>`; });
+      if (list.length > 1) lines.push(`Jami qoldi: <b>${fmt(list.reduce((a, r) => a + summarizeReys(r, sales).remainingLitres, 0))} lt</b>`);
+      return { text: lines.join("\n") };
+    }
+    case "sales": {
+      const today = it.period === "today";
+      const now = todayKey(new Date());
+      const rows = today ? sales.filter((s) => s.at && todayKey(new Date(s.at)) === now) : sales;
+      if (!rows.length) return { text: today ? "Bugun hali sotuv yo'q." : "Hali sotuv yo'q." };
+      const litres = rows.reduce((a, s) => a + s.litres, 0), total = rows.reduce((a, s) => a + s.total, 0);
+      const cash = rows.filter((s) => s.kind === "cash").reduce((a, s) => a + s.total, 0);
+      return { text: `<b>${today ? "Bugungi" : "Jami"} sotuv:</b> ${rows.length} ta, ${fmt(litres)} lt\nTushum: <b>${fmt(total)}</b> (naqd ${fmt(cash)}, qarz ${fmt(total - cash)})` };
+    }
+    case "client_debt": {
+      if (!it.client) return applyItem(repo, chat, { intent: "debts" });
+      const d = clientDebts(sales, await repo.payments(chat));
+      const key = nameKey(it.client);
+      const f = d.find((x) => nameKey(x.client) === key) ?? d.find((x) => key && (nameKey(x.client).startsWith(key) || key.startsWith(nameKey(x.client))));
+      if (!f) return { text: `${it.client} bo'yicha qarz yo'q 👍` };
+      return { text: `<b>${f.client}</b> qarzi: <b>${f.uzs ? fmt(f.uzs) + " so'm" : ""}${f.usd ? " " + fmt(f.usd) + " $" : ""}</b>` };
+    }
+    case "debts": return applyItem(repo, chat, { intent: "debts" });
+    case "expenses": {
+      const ex = await repo.expenses(chat);
+      if (!ex.length) return { text: "Hali xarajat yozilmagan." };
+      const t = expenseTotals(ex);
+      const last = ex.slice(-5).map((e) => `• ${e.name}: ${fmt(e.amount)}${e.isDebt ? " (qarz)" : ""}`);
+      return { text: `<b>Xarajat jami: ${fmt(t.total)}</b> (to'langan ${fmt(t.paid)}, qarz ${fmt(t.debt)})\nOxirgilari:\n${last.join("\n")}` };
+    }
+    case "reyses": {
+      if (!all.length) return { text: "Hali reys yo'q." };
+      return { text: "<b>Reyslar:</b>\n" + all.map((r, i) => `${i + 1}. ${r.name} — ${fmt(r.litres)} lt × ${fmt(r.pricePerL)} (${r.status === "open" ? "ochiq" : "yopilgan"})`).join("\n") };
+    }
+    case "profit":
+    case "summary":
+    default: return applyItem(repo, chat, { intent: "status", reys: it.reys });
+  }
 }

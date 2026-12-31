@@ -135,3 +135,35 @@ describe("normalizeDbUrl", () => {
     expect(normalizeDbUrl("postgres://u:p@h/db")).toBe("postgres://u:p@h/db?sslmode=verify-full");
   });
 });
+
+describe("savol-javob", () => {
+  const setup = async () => {
+    const repo = new MemoryRepo();
+    const run = (items: Item[], t = "x", o = {}) => handleText(repo, script(items), "1", t, o);
+    await run([{ intent: "new_reys", name: "Хаётбек", litres: 1000, price: 15000 }]);
+    await run([{ intent: "sale", client: "Али", litres: 100, price: 16000, pay: "debt" }]);
+    await run([{ intent: "sale", client: "Вали", litres: 50, price: 16000, pay: "cash" }]);
+    await run([{ intent: "expense", name: "ремонт", amount: 50000 }]);
+    return run;
+  };
+  it("qoldiq, bugungi sotuv, qarz, xarajat kodda hisoblanadi", async () => {
+    const run = await setup();
+    expect(strip((await run([{ intent: "question", topic: "remaining" }])).text)).toContain("qoldi 850 lt");
+    const s = strip((await run([{ intent: "question", topic: "sales", period: "today" }])).text);
+    expect(s).toContain("150 lt"); expect(s).toContain("2 400 000");
+    expect(strip((await run([{ intent: "question", topic: "client_debt", client: "али" }])).text)).toContain("1 600 000");
+    expect(strip((await run([{ intent: "question", topic: "client_debt", client: "Вали" }])).text)).toContain("yo'q");
+    expect(strip((await run([{ intent: "question", topic: "expenses" }])).text)).toContain("50 000");
+    expect(strip((await run([{ intent: "question", topic: "profit" }])).text)).toContain("Sof foyda");
+  });
+  it("chat intenti imkoniyatlarni tushuntiradi", async () => {
+    const r = await handleText(new MemoryRepo(), async () => [{ intent: "chat" }], "1", "bugalter vazifasimi?", { quiet: true });
+    expect(r.text).toContain("hisobchingiz");
+  });
+  it("guruhda: shovqin jim, savol/murojaat jim emas", async () => {
+    const un = async () => [{ intent: "unknown" as const }];
+    expect((await handleText(new MemoryRepo(), un, "1", "ok rahmat", { quiet: true })).text).toBe("");
+    expect((await handleText(new MemoryRepo(), un, "1", "Bu nima?", { quiet: true })).text).not.toBe("");
+    expect((await handleText(new MemoryRepo(), un, "1", "ok", { quiet: true, addressed: true })).text).not.toBe("");
+  });
+});

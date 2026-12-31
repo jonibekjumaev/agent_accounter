@@ -1,6 +1,8 @@
 export type Intent =
   | "sale" | "payment" | "expense" | "new_reys" | "close_reys"
-  | "status" | "debts" | "excel" | "undo" | "help" | "unknown";
+  | "status" | "debts" | "excel" | "undo" | "help" | "question" | "chat" | "unknown";
+
+export type Topic = "remaining" | "sales" | "debts" | "client_debt" | "expenses" | "profit" | "reyses" | "summary";
 
 export interface Item {
   intent: Intent;
@@ -16,13 +18,15 @@ export interface Item {
   fuel?: string | null;
   extraCost?: number | null;
   isDebt?: boolean | null;
+  topic?: Topic | null;
+  period?: "today" | "all" | null;
 }
 
 export type Parser = (text: string) => Promise<Item[]>;
 
 const SYSTEM = `Sen dizel/benzin sotuvchisining hisobchi botisan. Foydalanuvchi o'zbekcha (kirill yoki lotin) norasmiy yozadi.
 FAQAT JSON qaytar: {"items":[...]}. Hech qanday hisob-kitob QILMA (ko'paytirma, qo'shma) - faqat matndagi sonlarni ajrat.
-Har item maydonlari: intent, reys, client, litres, price, pay, amount, currency, name, supplier, fuel, extraCost, isDebt.
+Har item maydonlari: intent, reys, client, litres, price, pay, amount, currency, name, supplier, fuel, extraCost, isDebt, topic, period.
 intent qiymatlari:
 - sale: sotuv. "Амак хаво 330 лт 15000 карз" -> client="Амак хаво", litres=330, price=15000, pay="debt". "нахт/накд/наличный" = pay "cash", "карз/қарз/qarz/насия" = pay "debt". Agar to'lov turi yozilmagan bo'lsa pay=null.
 - payment: mijoz qarzini to'ladi ("Али 2 млн берди", "Али 500000 тулади"). client, amount (so'mda, "млн"=1000000, "минг/мин"=1000), currency UZS yoki USD ("$", "доллар").
@@ -33,8 +37,10 @@ intent qiymatlari:
 - debts: qarzlar ro'yxati so'rovi.
 - excel: Excel fayl so'rovi ("excel ber").
 - undo: oxirgi yozuvni bekor qilish/tuzatish ("bekor", "отмена", "хато").
-- help: faqat salom yoki yordam so'rovi.
-- unknown: oddiy suhbat yoki tushunarsiz matn (hisobga aloqasi yo'q).
+- question: hisob-kitob bo'yicha SAVOL (yozuv emas). topic: "remaining" (qancha qoldi/qoldiq litr), "sales" (sotuvlar; period="today" agar "bugun" desa, aks holda "all"), "debts" (kim qarzdor/umumiy qarzlar), "client_debt" (aniq mijozning qarzi, client=ism), "expenses" (xarajatlar), "profit" (foyda), "reyses" (reyslar ro'yxati), "summary" (umumiy holat/hisobot). reys ixtiyoriy. Javobni o'zing HISOBLAMA, faqat topic tanla.
+- chat: botga qaratilgan oddiy gap yoki savol: salom, "nima qila olasan", "bugalter vazifasini bajaryapsanmi", "rahmat", hisobga aloqador bo'lmagan savol. Bu botga yo'naltirilgan yoki savol bo'lsa chat.
+- help: faqat yordam so'rovi.
+- unknown: botga aloqasi yo'q shunchaki guruh gapi (savol emas, yozuv emas).
 Eslatma: "2000 litr dizel keldi narxi 10500" kabi xarid/kelgan tovar xabari = new_reys (litres=2000, price=10500, fuel="dizel", name va supplier matnda bo'lmasa null). Sana yozilsa e'tiborsiz qoldir.
 reys maydoni: matnda reys nomi tilga olingan bo'lsa shu nom, bo'lmasa null.
 Sonlarni oddiy raqam qilib ber (15 000 -> 15000; "15 минг" -> 15000). Bir xabarda bir nechta yozuv bo'lsa, har biri alohida item.`;
