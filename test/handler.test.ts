@@ -89,8 +89,36 @@ describe("makeGeminiParser", () => {
     const items = await makeGeminiParser("KEY", "bad-model")("x");
     expect(items).toEqual([{ intent: "undo" }]);
     expect(urls[0]).toContain("bad-model");
-    expect(urls[1]).toContain("gemini-flash-latest");
+    expect(urls[1]).toContain("gemini-2.5-flash-lite");
     spy.mockRestore();
+  });
+  it("503 bo'lsa keyingi modelga o'tadi (flash-lite)", async () => {
+    const urls: string[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation((async (u: any) => {
+      urls.push(String(u));
+      if (urls.length === 1) return new Response("high demand", { status: 503 });
+      return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: '{"items":[{"intent":"debts"}]}' }] } }] }), { status: 200 });
+    }) as any);
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    expect(await makeGeminiParser("K")("x")).toEqual([{ intent: "debts" }]);
+    expect(urls[1]).toContain("gemini-2.5-flash-lite");
+  });
+  it("hamma model 503 bersa qisqa kutib qayta urinadi, keyin xato", async () => {
+    const f = vi.spyOn(globalThis, "fetch").mockImplementation((async () => new Response("busy", { status: 503 })) as any);
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const sleeps: number[] = [];
+    await expect(makeGeminiParser("K", undefined, { sleep: async (ms) => { sleeps.push(ms); } })("x")).rejects.toThrow(/503/);
+    expect(sleeps).toEqual([1000]);
+    expect(f.mock.calls.length).toBe(10);
+  });
+  it("tarmoq xatosida ham keyingi modelga o'tadi", async () => {
+    let n = 0;
+    vi.spyOn(globalThis, "fetch").mockImplementation((async () => {
+      if (n++ === 0) throw new Error("ECONNRESET");
+      return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: '{"items":[]}' }] } }] }), { status: 200 });
+    }) as any);
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    expect(await makeGeminiParser("K")("x")).toEqual([]);
   });
   it("401 da to'xtaydi va kalitni oshkor qilmaydi", async () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("bad key", { status: 401 }));
