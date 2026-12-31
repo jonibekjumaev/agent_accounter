@@ -70,7 +70,7 @@ export async function processUpdate(
   const addressed = repliedToBot || looksAddressed(text, env.botUsername);
   const reply = isHelp
     ? await handleText(repo, async () => [{ intent: "help" }], String(chatId), text)
-    : await handleText(repo, parse, String(chatId), text, { quiet: group && !!env.requireMention, addressed, chatter: ai.chatter });
+    : await handleText(repo, parse, String(chatId), text, { quiet: group && !!env.requireMention, addressed, chatter: ai.chatter, userId: msg.from?.id });
   if (!reply.text && !reply.file) return null;
   return { chatId, reply };
 }
@@ -113,10 +113,10 @@ async function processMedia(
     transcript = await ai.transcribe({ ...audio, mime: voice!.mime_type || audio.mime || "audio/ogg" });
   } catch (e) {
     console.error("ovoz xato:", e instanceof Error ? e.message : e);
-    return say("Ovozni hozir eshitib bo'lmadi (Gemini limiti yoki tarmoq). Matn qilib yozing yoki keyinroq urinib ko'ring.");
+    return say("Ovozni hozir eshitib bo'lmadi (Gemini limiti yoki tarmoq). Keyinroq qayta yuboring yoki vaqtincha matn qilib yozing.");
   }
   if (!transcript) return say("Ovozdan gap topilmadi.");
   const esc = transcript.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-  const reply = await handleText(repo, parse, String(chatId), transcript, { quiet: false, addressed: true, chatter: ai.chatter });
+  const reply = await handleText(repo, parse, String(chatId), transcript, { quiet: false, addressed: true, chatter: ai.chatter, userId: msg.from?.id, voice: { userId: msg.from?.id ?? 0 } });
   return { chatId, reply: { ...reply, text: `🎤 <i>${esc}</i>\n\n${reply.text}`.trim() } };
 }
