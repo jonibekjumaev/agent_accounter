@@ -34,7 +34,7 @@ export class PgRepo implements Repo {
     return (await this.pool.query(text, params)).rows;
   }
   private reysRow = (r: any): Reys => ({ id: r.id, name: r.name, supplier: r.supplier, fuel: r.fuel, litres: n(r.litres), pricePerL: n(r.price_per_l), extraCost: n(r.extra_cost), status: r.status });
-  private saleRow = (r: any): Sale => ({ id: r.id, reysId: r.reys_id, client: r.client, litres: n(r.litres), price: n(r.price), total: n(r.total), kind: r.kind });
+  private saleRow = (r: any): Sale => ({ id: r.id, reysId: r.reys_id, client: r.client, litres: n(r.litres), price: n(r.price), total: n(r.total), kind: r.kind, at: r.created_at ? new Date(r.created_at).toISOString() : undefined });
 
   async reyses(c: string) { return (await this.q("SELECT * FROM reys WHERE chat=$1 ORDER BY id", [c])).map(this.reysRow); }
   async addReys(c: string, r: Omit<Reys, "id" | "status">) {

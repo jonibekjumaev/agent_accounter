@@ -16,6 +16,7 @@ export interface Sale {
   price: number;
   total: number;
   kind: "cash" | "debt";
+  at?: string; // ISO vaqt (bugungi sotuvlar uchun)
 }
 export interface Payment { id: number; client: string; amount: number; currency: "UZS" | "USD"; }
 export interface Expense { id: number; name: string; amount: number; isDebt: boolean; }

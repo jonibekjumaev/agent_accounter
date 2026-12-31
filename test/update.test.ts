@@ -73,3 +73,15 @@ describe("/id", () => {
     expect(await run("/idx", "999")).toBeNull();
   });
 });
+
+describe("guruhda savol", () => {
+  it("bot xabariga reply yoki ? bo'lsa javob beradi, shovqinga jim", async () => {
+    const repo = new MemoryRepo();
+    const un = parser([{ intent: "unknown" }]);
+    const q = await processUpdate(msg("Hisobchi bugalter vazifasimi bajaryapsanmi ?"), repo, un, env);
+    expect(q?.reply.text).toContain("hisobchingiz");
+    const rep = await processUpdate({ message: { text: "mayli", chat: { id: G, type: "supergroup" }, from: { id: 7 }, reply_to_message: { from: { is_bot: true, username: "hisob_bot" } } } }, repo, un, env);
+    expect(rep?.reply.text).toBeTruthy();
+    expect(await processUpdate(msg("mayli"), repo, un, env)).toBeNull();
+  });
+});

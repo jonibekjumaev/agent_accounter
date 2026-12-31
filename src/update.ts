@@ -1,5 +1,5 @@
 import type { Parser } from "./gemini.js";
-import { handleText, type Reply } from "./handler.js";
+import { handleText, looksAddressed, type Reply } from "./handler.js";
 import type { Repo } from "./repo.js";
 
 /** Telegram update'dan kerakli qismi. */
@@ -8,6 +8,7 @@ export interface TgUpdate {
     text?: string;
     chat: { id: number; type?: string };
     from?: { id: number; is_bot?: boolean };
+    reply_to_message?: { from?: { is_bot?: boolean; username?: string } };
   };
 }
 
@@ -45,9 +46,12 @@ export async function processUpdate(
   if (!text) return null;
   const group = msg.chat.type === "group" || msg.chat.type === "supergroup";
   const isHelp = /^\/(start|help)(\s|$)/.test(text);
+  const repliedToBot = !!msg.reply_to_message?.from?.is_bot &&
+    (!env.botUsername || !msg.reply_to_message.from.username || msg.reply_to_message.from.username.toLowerCase() === env.botUsername.toLowerCase());
+  const addressed = repliedToBot || looksAddressed(text, env.botUsername);
   const reply = isHelp
     ? await handleText(repo, async () => [{ intent: "help" }], String(chatId), text)
-    : await handleText(repo, parse, String(chatId), text, { quiet: group });
+    : await handleText(repo, parse, String(chatId), text, { quiet: group, addressed });
   if (!reply.text && !reply.file) return null;
   return { chatId, reply };
 }

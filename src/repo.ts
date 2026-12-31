@@ -30,7 +30,7 @@ export class MemoryRepo implements Repo {
   async addReys(c: string, r: Omit<Reys, "id" | "status">) { const x = { ...r, id: ++this.seq, status: "open" as const, chat: c }; this.R.push(x); return x; }
   async closeReys(c: string, id: number) { const r = this.R.find((x) => x.id === id && x.chat === c); if (r) r.status = "closed"; }
   async sales(c: string) { return this.S.filter((x) => x.chat === c); }
-  async addSale(c: string, s: Omit<Sale, "id">) { const x = { ...s, id: ++this.seq, chat: c, t: this.seq }; this.S.push(x); return x; }
+  async addSale(c: string, s: Omit<Sale, "id">) { const x = { at: new Date().toISOString(), ...s, id: ++this.seq, chat: c, t: this.seq }; this.S.push(x); return x; }
   async payments(c: string) { return this.P.filter((x) => x.chat === c); }
   async addPayment(c: string, p: Omit<Payment, "id">) { const x = { ...p, id: ++this.seq, chat: c, t: this.seq }; this.P.push(x); return x; }
   async expenses(c: string) { return this.E.filter((x) => x.chat === c); }
