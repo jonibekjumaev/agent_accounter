@@ -26,7 +26,7 @@ export class PgRepo implements Repo {
   private pool: pg.Pool;
   private ready: Promise<unknown> | null = null;
   constructor(url: string) {
-    this.pool = new pg.Pool({ connectionString: url, max: 1, ssl: { rejectUnauthorized: false } });
+    this.pool = new pg.Pool({ connectionString: normalizeDbUrl(url), max: 1 });
   }
   private async q(text: string, params: unknown[] = []) {
     this.ready ??= this.pool.query(SCHEMA);
@@ -73,4 +73,10 @@ export class PgRepo implements Repo {
     if (!p) await this.q("DELETE FROM pending WHERE chat=$1", [c]);
     else await this.q("INSERT INTO pending(chat,data) VALUES($1,$2) ON CONFLICT (chat) DO UPDATE SET data=$2", [c, JSON.stringify(p)]);
   }
+}
+
+/** sslmode=require/prefer/verify-ca pg'da verify-full bilan bir xil; ogohlantirishni oldini olish uchun aniq yozamiz. */
+export function normalizeDbUrl(url: string): string {
+  const u = url.replace(/([?&])sslmode=(require|prefer|verify-ca)(?=&|$)/, "$1sslmode=verify-full");
+  return /[?&]sslmode=/.test(u) ? u : u + (u.includes("?") ? "&" : "?") + "sslmode=verify-full";
 }

@@ -39,8 +39,8 @@ Eslatma: "2000 litr dizel keldi narxi 10500" kabi xarid/kelgan tovar xabari = ne
 reys maydoni: matnda reys nomi tilga olingan bo'lsa shu nom, bo'lmasa null.
 Sonlarni oddiy raqam qilib ber (15 000 -> 15000; "15 минг" -> 15000). Bir xabarda bir nechta yozuv bo'lsa, har biri alohida item.`;
 
-export const DEFAULT_MODEL = "gemini-2.5-flash";
-const FALLBACK_MODELS = ["gemini-flash-latest", "gemini-2.0-flash"];
+export const DEFAULT_MODEL = "gemini-3.8-flash";
+const FALLBACK_MODELS = ["gemini-flash-latest", "gemini-2.5-flash", "gemini-flash-lite-latest", "gemini-2.5-flash-lite"];
 
 export function makeGeminiParser(apiKey: string, model = DEFAULT_MODEL): Parser {
   return async (text) => {

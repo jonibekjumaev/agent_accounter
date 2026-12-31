@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { handleText } from "../src/handler.js";
+import { normalizeDbUrl } from "../src/pgrepo.js";
 import { MemoryRepo } from "../src/repo.js";
 import { makeGeminiParser, parseItems, type Item } from "../src/gemini.js";
 
@@ -96,5 +97,13 @@ describe("makeGeminiParser", () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     await expect(makeGeminiParser("SECRETKEY")("x")).rejects.toThrow(/401/);
     await expect(makeGeminiParser("SECRETKEY")("x")).rejects.not.toThrow(/SECRETKEY/);
+  });
+});
+
+describe("normalizeDbUrl", () => {
+  it("sslmode=require -> verify-full", () => {
+    expect(normalizeDbUrl("postgres://u:p@h/db?sslmode=require")).toBe("postgres://u:p@h/db?sslmode=verify-full");
+    expect(normalizeDbUrl("postgres://u:p@h/db?sslmode=require&x=1")).toBe("postgres://u:p@h/db?sslmode=verify-full&x=1");
+    expect(normalizeDbUrl("postgres://u:p@h/db")).toBe("postgres://u:p@h/db?sslmode=verify-full");
   });
 });
