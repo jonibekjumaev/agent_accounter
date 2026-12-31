@@ -49,6 +49,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     if (req.body?.message?.chat?.type === "private") await tg("sendChatAction", { chat_id: chatId, action: "typing" }).catch(() => {});
     const out = await processUpdate(req.body, repo, parse, {
       allowedChatIds: process.env.ALLOWED_CHAT_IDS, botUsername: process.env.BOT_USERNAME || undefined,
+      requireMention: /^(1|true|yes)$/i.test(process.env.GROUP_REQUIRE_MENTION ?? ""),
     }, ai);
     if (out) {
       const { reply } = out;

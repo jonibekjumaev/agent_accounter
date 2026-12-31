@@ -41,8 +41,17 @@ describe("guruh", () => {
     const other = await processUpdate(msg("qoldiq", 1, -100555), repo, parser([{ intent: "status" }]), env);
     expect(other!.reply.text).toContain("Ochiq reys yo'q");
   });
-  it("guruhda suhbatga jim, shaxsiyda javob beradi", async () => {
+  it("standart: guruhda har bir xabarga javob (salom ham)", async () => {
     const repo = new MemoryRepo();
+    const chatter = async () => "Salom! Qalaysiz?";
+    const o = await processUpdate(msg("Salom"), repo, parser([{ intent: "chat" }]), env, { chatter });
+    expect(o?.reply.text).toBe("Salom! Qalaysiz?");
+    // parser hech narsa qaytarmasa ham jim qolmaydi
+    expect((await processUpdate(msg("Salom"), repo, parser([]), env, { chatter }))?.reply.text).toBe("Salom! Qalaysiz?");
+  });
+  it("GROUP_REQUIRE_MENTION: guruhda suhbatga jim, shaxsiyda javob beradi", async () => {
+    const repo = new MemoryRepo();
+    const env = { botUsername: "hisob_bot", requireMention: true };
     expect(await processUpdate(msg("salom, yaxshimisiz"), repo, parser([{ intent: "unknown" }]), env)).toBeNull();
     expect(await processUpdate(msg("salom", 7, 7, "private"), repo, parser([{ intent: "unknown" }]), env)).not.toBeNull();
   });
@@ -75,7 +84,8 @@ describe("/id", () => {
 });
 
 describe("guruhda savol", () => {
-  it("bot xabariga reply yoki ? bo'lsa javob beradi, shovqinga jim", async () => {
+  it("requireMention: bot xabariga reply yoki ? bo'lsa javob beradi, shovqinga jim", async () => {
+    const env = { botUsername: "hisob_bot", requireMention: true };
     const repo = new MemoryRepo();
     const un = parser([{ intent: "unknown" }]);
     const q = await processUpdate(msg("Hisobchi bugalter vazifasimi bajaryapsanmi ?"), repo, un, env);
