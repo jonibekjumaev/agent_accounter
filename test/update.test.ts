@@ -117,3 +117,58 @@ describe("excel yorliqlari", () => {
     }
   });
 });
+
+describe("ovozli yozuv: tasdiq bilan", () => {
+  const voiceMsg = (user: number) => ({ message: { voice: { file_id: "v", duration: 5 }, chat: { id: G, type: "supergroup" }, from: { id: user } } });
+  const ai = { download: async () => ({ data: Buffer.from("x"), mime: "audio/ogg" }), transcribe: async () => "Али 100 литр 15000 карз" };
+  const sale: Item = { intent: "sale", client: "Али", litres: 100, price: 15000, pay: "debt" };
+  const setup = async () => {
+    const repo = new MemoryRepo();
+    await processUpdate(msg("reys", 1), repo, parser([{ intent: "new_reys", name: "Х", litres: 1000, price: 14000 }]), env);
+    return repo;
+  };
+  it("tasdiqsiz yozmaydi, 'ha' dan keyin yozadi (jami kod hisoblaydi)", async () => {
+    const repo = await setup();
+    const o = await processUpdate(voiceMsg(1), repo, parser([sale]), env, ai);
+    expect(o!.reply.text).toContain("Tushundim");
+    expect(o!.reply.text).toContain("1 500 000".replace(/ /g, " ").trim().slice(0, 1));
+    expect(await repo.sales(String(G))).toHaveLength(0);
+    const y = await processUpdate(msg("ha", 1), repo, parser([{ intent: "chat" }]), env);
+    expect(y!.reply.text).toContain("Али");
+    expect(await repo.sales(String(G))).toHaveLength(1);
+  });
+  it("'yo'q' bekor qiladi", async () => {
+    const repo = await setup();
+    await processUpdate(voiceMsg(1), repo, parser([sale]), env, ai);
+    await processUpdate(msg("yo'q", 1), repo, parser([{ intent: "chat" }]), env);
+    expect(await repo.sales(String(G))).toHaveLength(0);
+    expect(await repo.getPending(String(G))).toBeNull();
+  });
+  it("boshqa odam tasdiqlay olmaydi", async () => {
+    const repo = await setup();
+    await processUpdate(voiceMsg(1), repo, parser([sale]), env, ai);
+    const o = await processUpdate(msg("ha", 2), repo, parser([{ intent: "chat" }]), env);
+    expect(o).toBeNull();
+    expect(await repo.sales(String(G))).toHaveLength(0);
+    expect(await repo.getPending(String(G))).not.toBeNull();
+    await processUpdate(msg("ha", 1), repo, parser([{ intent: "chat" }]), env);
+    expect(await repo.sales(String(G))).toHaveLength(1);
+  });
+  it("muddati o'tsa yozmaydi", async () => {
+    const repo = await setup();
+    await processUpdate(voiceMsg(1), repo, parser([sale]), env, ai);
+    const p: any = await repo.getPending(String(G));
+    await repo.setPending(String(G), { ...p, expiresAt: Date.now() - 1 });
+    const o = await processUpdate(msg("ha", 1), repo, parser([{ intent: "chat" }]), env);
+    expect(o!.reply.text).toContain("muddati");
+    expect(await repo.sales(String(G))).toHaveLength(0);
+  });
+  it("to'g'rilangan matn eskisini almashtiradi", async () => {
+    const repo = await setup();
+    await processUpdate(voiceMsg(1), repo, parser([sale]), env, ai);
+    await processUpdate(msg("Али 200 лт 15000 карз", 1), repo, parser([{ ...sale, litres: 200 }]), env);
+    const s = await repo.sales(String(G));
+    expect(s).toHaveLength(1);
+    expect(s[0].litres).toBe(200);
+  });
+});

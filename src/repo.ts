@@ -2,7 +2,7 @@ import type { Expense, Payment, Reys, Sale } from "./types.js";
 
 export type Pending =
   | { item: unknown; ask: "reys" }
-  | { items: unknown[]; ask: "confirm" }
+  | { items: unknown[]; ask: "confirm"; /** ovozli yozuv: faqat shu odam tasdiqlaydi */ userId?: number; /** ms; o'tgach tasdiq kuchsiz */ expiresAt?: number }
   | { ask: "reset" }
   | { ask: "delete_reys"; reysId: number };
 export interface HistoryMsg { role: "user" | "model"; text: string }

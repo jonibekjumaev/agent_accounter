@@ -48,7 +48,11 @@ function findReys(list: Reys[], q: string | null | undefined, all: Reys[] = list
   return list.find((r) => k && (nameKey(r.name) === k || nameKey(r.name).includes(k) || k.includes(nameKey(r.name)))) ?? null;
 }
 
-export interface TextOpts { quiet?: boolean; addressed?: boolean; chatter?: Chatter }
+/** voice: ovozdan chiqqan yozuvlar tasdiqsiz yozilmaydi; userId — faqat shu odam tasdiqlay oladi */
+export interface TextOpts { quiet?: boolean; addressed?: boolean; chatter?: Chatter; voice?: { userId: number }; userId?: number }
+export const CONFIRM_TTL_MS = 10 * 60_000;
+/** ovozdan kelganda tasdiq talab qiladigan (hisobni o'zgartiradigan) amallar */
+const NEEDS_CONFIRM = new Set(["sale", "payment", "expense", "new_reys"]);
 
 const YES = /^(ha|xa|ҳа|ха|да|ok|okay|ок|yes|tasdiq|togri|to'g'ri|тўғри|\+|👍)[\s.!]*$/i;
 const NO = /^(yo'q|yoq|йўқ|йук|нет|no|bekor|бекор|отмена|-)[\s.!]*$/i;
@@ -78,11 +82,20 @@ async function route(repo: Repo, parse: Parser, chat: string, text: string, opts
     if (DELETE_YES.test(text.trim())) return pending.ask === "reset" ? doReset(repo, chat) : doDeleteReys(repo, chat, pending.reysId);
     return { text: "Bekor qilindi, hech narsa o'chirilmadi." };
   }
-  if (pending?.ask === "confirm") {
+  const foreign = pending?.ask === "confirm" && pending.userId !== undefined && opts.userId !== pending.userId;
+  if (pending?.ask === "confirm" && foreign) {
+    // boshqa odamning tasdig'i: tegmaymiz; "ha/yo'q" ga jim turamiz
+    if (YES.test(text.trim()) || NO.test(text.trim())) return { text: "" };
+  } else if (pending?.ask === "confirm") {
     await repo.setPending(chat, null);
     const t = text.trim();
-    if (YES.test(t)) return applyConfirmed(repo, chat, pending.items as Item[]);
-    if (NO.test(t)) return { text: "Bekor qilindi, hech narsa yozilmadi." };
+    const expired = pending.expiresAt !== undefined && Date.now() > pending.expiresAt;
+    if (expired) {
+      if (YES.test(t) || NO.test(t)) return { text: "Tasdiqlash muddati o'tdi (10 daqiqa), hech narsa yozilmadi. Yozuvni qaytadan yuboring." };
+    } else {
+      if (YES.test(t)) return applyConfirmed(repo, chat, pending.items as Item[]);
+      if (NO.test(t)) return { text: "Bekor qilindi, hech narsa yozilmadi." };
+    }
     // boshqa gap: tasdiqlanmagan yozuvlar tashlanadi, xabar odatdagidek ishlanadi
   } else if (pending?.ask === "reys") {
     const everyone = await repo.reyses(chat);
@@ -105,6 +118,11 @@ async function route(repo: Repo, parse: Parser, chat: string, text: string, opts
   if (opts.chatter && items.length && items.every(talk)) return freeChat(repo, opts.chatter, chat, text);
   if (items.some((i) => !talk(i))) items = items.filter((i) => !talk(i)); // yozuv + suhbat aralash bo'lsa yozuvlar bajariladi
   if (!items.length) return opts.chatter ? freeChat(repo, opts.chatter, chat, text) : { text: "Tushunmadim. /help ni bosing." };
+  if (opts.voice && items.some((i) => NEEDS_CONFIRM.has(i.intent))) {
+    const rec = items.filter((i) => NEEDS_CONFIRM.has(i.intent));
+    await repo.setPending(chat, { items: rec, ask: "confirm", userId: opts.voice.userId, expiresAt: Date.now() + CONFIRM_TTL_MS });
+    return { text: `Tushundim:\n${rec.map(describeItem).join("\n")}\n\nTo'g'rimi? Yozish uchun <b>ha</b>, bekor qilish uchun <b>yo'q</b> deng (yoki to'g'rilab qayta yozing/ayting).` };
+  }
   const out: string[] = [];
   let file: Reply["file"];
   for (const it of items) {
