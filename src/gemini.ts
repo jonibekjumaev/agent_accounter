@@ -1,5 +1,5 @@
 export type Intent =
-  | "sale" | "payment" | "expense" | "new_reys" | "close_reys"
+  | "sale" | "payment" | "expense" | "new_reys" | "close_reys" | "select_reys" | "delete_reys" | "reset_data"
   | "status" | "debts" | "excel" | "undo" | "help" | "question" | "chat" | "unknown";
 
 export type Topic = "remaining" | "sales" | "debts" | "client_debt" | "expenses" | "profit" | "reyses" | "summary";
@@ -32,7 +32,10 @@ intent qiymatlari:
 - payment: mijoz qarzini to'ladi ("Али 2 млн берди", "Али 500000 тулади"). client, amount (so'mda, "млн"=1000000, "минг/мин"=1000), currency UZS yoki USD ("$", "доллар").
 - expense: xarajat ("солярка 200000 харажат", "ремонт 50000 карз"). name, amount, isDebt=true agar qarzga olingan bo'lsa.
 - new_reys: yangi reys/xarid ("Янги рейс Хаётбек: 2872 лт 15000"). name=reys nomi, supplier, litres, price (1 litr xarid narxi), extraCost (qo'shimcha xarajat so'mda, bo'lmasa null), fuel ("dizel" yoki "benzin").
-- close_reys: reysni yopish. reys=nomi.
+- close_reys: reysni yopish ("Reys 1 ni yop"). reys=nomi yoki raqami ("1").
+- select_reys: ishlash uchun reysni tanlash ("Reys 2 ga o'tish", "Хаётбек reysiga o'tamiz"). reys=nomi yoki raqami.
+- delete_reys: bitta reysni o'chirish ("Reys 2 ni o'chir"). reys=nomi yoki raqami.
+- reset_data: BARCHA ma'lumotni o'chirish, boshidan boshlash ("hammasini o'chir", "boshidan boshlaymiz", "reset", "tozala"). Faqat shunday so'ralganda.
 - status: qoldiq/hisobot/foyda so'rovi. reys ixtiyoriy.
 - debts: qarzlar ro'yxati so'rovi.
 - excel: Excel fayl so'rovi ("excel ber").

@@ -182,3 +182,96 @@ describe("makeGeminiParser", () => {
     await expect(makeGeminiParser("SECRETKEY")("x")).rejects.not.toThrow(/SECRETKEY/);
   });
 });
+
+describe("reys va ma'lumot boshqaruvi", () => {
+  const strip2 = (s: string) => s.replace(/<[^>]+>/g, "");
+  const seed = async () => {
+    const repo = new MemoryRepo();
+    const run = (items: Item[], t = "x") => handleText(repo, script(items), "1", t);
+    await run([{ intent: "new_reys", name: "Хаётбек", litres: 1000, price: 15000 }]);
+    await run([{ intent: "new_reys", name: "Кизил", litres: 500, price: 11800 }]);
+    return { repo, run };
+  };
+
+  it("hammasini o'chir: tasdiqsiz o'chmaydi, 'ha, o'chir' bilan o'chadi, LLM'siz", async () => {
+    const { repo, run } = await seed();
+    await run([{ intent: "sale", client: "Али", litres: 10, price: 5, pay: "cash", reys: "1" }]);
+    await run([{ intent: "expense", name: "ремонт", amount: 100 }]);
+    const ask = await handleText(repo, script(), "1", "hammasini o'chir");
+    expect(strip2(ask.text)).toContain("reyslar: 2");
+    expect(strip2(ask.text)).toContain("sotuvlar: 1");
+    expect(ask.file!.data.subarray(0, 2).toString()).toBe("PK"); // Excel zaxira
+    expect(await repo.reyses("1")).toHaveLength(2);
+    // boshqa javob = bekor
+    const no = await handleText(repo, script(), "1", "yo'q");
+    expect(no.text).toContain("Bekor");
+    expect(await repo.reyses("1")).toHaveLength(2);
+    await handleText(repo, script(), "1", "boshidan boshlaymiz");
+    const ok = await handleText(repo, script(), "1", "Ha, o'chir");
+    expect(ok.text).toContain("o'chirildi");
+    expect(await repo.reyses("1")).toHaveLength(0);
+    expect(await repo.sales("1")).toHaveLength(0);
+    expect(await repo.expenses("1")).toHaveLength(0);
+  });
+
+  it("o'chirish faqat shu chatga tegadi", async () => {
+    const { repo } = await seed();
+    await repo.addReys("2", { name: "Boshqa", supplier: null, fuel: "dizel", litres: 1, pricePerL: 1, extraCost: 0 });
+    await handleText(repo, script(), "1", "reset");
+    await handleText(repo, script(), "1", "ha, o'chir");
+    expect(await repo.reyses("2")).toHaveLength(1);
+  });
+
+  it("reyslar ro'yxati", async () => {
+    const { repo, run } = await seed();
+    await run([{ intent: "sale", client: "Али", litres: 100, price: 12000, pay: "cash", reys: "Кизил" }]);
+    const l = strip2((await handleText(repo, script(), "1", "reyslar")).text);
+    expect(l).toContain("1. Хаётбек");
+    expect(l).toContain("2. Кизил");
+    expect(l).toContain("qoldi 400 lt");
+    expect(l).toContain("ochiq");
+  });
+
+  it("reysni yopish raqam bilan, keyin sotuv qolgan reysga", async () => {
+    const { repo, run } = await seed();
+    const c = await run([{ intent: "close_reys", reys: "Reys 1" }]);
+    expect(c.text).toContain("yopildi");
+    expect((await repo.reyses("1"))[0].status).toBe("closed");
+    const s = await run([{ intent: "sale", client: "Али", litres: 10, price: 5, pay: "cash" }]);
+    expect(strip2(s.text)).toContain("Кизил reysda qoldi");
+    expect(strip2((await handleText(repo, script(), "1", "reyslar")).text)).toContain("yopilgan");
+  });
+
+  it("reys tanlash (o'tish) va noaniq sotuvda so'rash", async () => {
+    const { repo, run } = await seed();
+    const q = await run([{ intent: "sale", client: "Али", litres: 10, price: 5, pay: "cash" }]);
+    expect(q.text).toContain("Qaysi reysdan");
+    await repo.setPending("1", null);
+    expect(strip2((await run([{ intent: "select_reys", reys: "2" }])).text)).toContain("Кизил");
+    const s = await run([{ intent: "sale", client: "Али", litres: 10, price: 5, pay: "cash" }]);
+    expect(strip2(s.text)).toContain("Кизил reysda qoldi: 490");
+    // nom bilan aniq ko'rsatilsa tanlanganni bekor qiladi
+    const s2 = await run([{ intent: "sale", client: "Али", litres: 10, price: 5, pay: "cash", reys: "Хаётбек" }]);
+    expect(strip2(s2.text)).toContain("Хаётбек reysda qoldi: 990");
+  });
+
+  it("bitta reysni o'chirish tasdiq bilan, sotuvlari ham o'chadi", async () => {
+    const { repo, run } = await seed();
+    await run([{ intent: "sale", client: "Али", litres: 10, price: 5, pay: "cash", reys: "2" }]);
+    const ask = await run([{ intent: "delete_reys", reys: "Reys 2" }]);
+    expect(strip2(ask.text)).toContain("Кизил");
+    expect(await repo.reyses("1")).toHaveLength(2);
+    await handleText(repo, script(), "1", "ha, o'chir");
+    expect((await repo.reyses("1")).map((r) => r.name)).toEqual(["Хаётбек"]);
+    expect(await repo.sales("1")).toHaveLength(0);
+    // tasdiqsiz o'chmaydi
+    await run([{ intent: "delete_reys", reys: "1" }]);
+    await handleText(repo, script([{ intent: "debts" }]), "1", "yaxshi");
+    expect(await repo.reyses("1")).toHaveLength(1);
+  });
+
+  it("yordam matnida yangi buyruqlar bor", async () => {
+    const h = (await handleText(new MemoryRepo(), script([{ intent: "help" }]), "1", "x")).text;
+    for (const w of ["reyslar", "hammasini o'chir", "ni yop", "ga o'tish"]) expect(h).toContain(w);
+  });
+});
