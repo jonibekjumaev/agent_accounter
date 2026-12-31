@@ -85,3 +85,25 @@ describe("guruhda savol", () => {
     expect(await processUpdate(msg("mayli"), repo, un, env)).toBeNull();
   });
 });
+
+describe("excel yorliqlari", () => {
+  it("barcha yorliqlar kirillda va ustun kengligi yetarli", async () => {
+    const { buildWorkbook } = await import("../src/excel.js");
+    const ExcelJS = (await import("exceljs")).default;
+    const buf = await buildWorkbook({
+      reyses: [{ id: 1, name: "Хаётбек", supplier: "Хаёт", fuel: "dizel", litres: 1000, pricePerL: 15000, extraCost: 0, status: "open" } as any],
+      sales: [{ id: 1, reysId: 1, client: "Амак хаво", litres: 100, price: 16000, total: 1600000, kind: "debt" } as any],
+      payments: [], expenses: [],
+    });
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(buf as any);
+    const latin = /[A-Za-z]/;
+    for (const ws of wb.worksheets) {
+      expect(ws.name).not.toMatch(latin);
+      ws.eachRow((row) => row.eachCell((c) => {
+        if (typeof c.value === "string" && c.value !== "-" && !c.value.includes("Амак")) expect(c.value).not.toMatch(latin);
+        if (typeof c.value === "string") expect((ws.getColumn(Number(c.col)).width ?? 0)).toBeGreaterThanOrEqual(Math.min(c.value.length, 30));
+      }));
+    }
+  });
+});
