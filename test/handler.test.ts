@@ -1,7 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { handleText } from "../src/handler.js";
 import { MemoryRepo } from "../src/repo.js";
-import { parseItems, type Item } from "../src/gemini.js";
+import { makeGeminiParser, parseItems, type Item } from "../src/gemini.js";
 
 const script = (...batches: Item[][]) => { let i = 0; return async () => batches[i++] ?? []; };
 const strip = (s: string) => s.replace(/<[^>]+>/g, "");
@@ -52,5 +52,49 @@ describe("handler", () => {
   it("gemini javobini o'qish", () => {
     expect(parseItems('```json\n{"items":[{"intent":"undo"}]}\n```')).toEqual([{ intent: "undo" }]);
     expect(parseItems("garbage")).toEqual([]);
+  });
+});
+
+describe("gemini xatolari va suhbat", () => {
+  it("oddiy suhbat xato emas, qisqa maslahat", async () => {
+    const r = await handleText(new MemoryRepo(), async () => [{ intent: "unknown" }], "1", "Hey chat");
+    expect(r.text).toContain("Masalan");
+    expect(r.text).not.toContain("xatolik");
+  });
+  it("xarid xabari reys ochadi", async () => {
+    const repo = new MemoryRepo();
+    const r = await handleText(repo, async () => [{ intent: "new_reys", litres: 2000, price: 10500, fuel: "dizel" }], "1", "2000 litr dizel keldi narxi 10500");
+    expect(strip(r.text)).toContain("21 000 000");
+    expect(await repo.reyses("1")).toHaveLength(1);
+  });
+  it("parser xatosida generik javob va console.error", async () => {
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const r = await handleText(new MemoryRepo(), async () => { throw new Error("Gemini 404"); }, "1", "x");
+    expect(r.text).toContain("xatolik");
+    expect(spy).toHaveBeenCalled();
+    spy.mockRestore();
+  });
+});
+
+describe("makeGeminiParser", () => {
+  it("404 bo'lsa keyingi modelga o'tadi", async () => {
+    const urls: string[] = [];
+    const spy = vi.spyOn(globalThis, "fetch").mockImplementation((async (u: any) => {
+      urls.push(String(u));
+      if (urls.length === 1) return new Response("not found", { status: 404 });
+      return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: '{"items":[{"intent":"undo"}]}' }] } }] }), { status: 200 });
+    }) as any);
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const items = await makeGeminiParser("KEY", "bad-model")("x");
+    expect(items).toEqual([{ intent: "undo" }]);
+    expect(urls[0]).toContain("bad-model");
+    expect(urls[1]).toContain("gemini-flash-latest");
+    spy.mockRestore();
+  });
+  it("401 da to'xtaydi va kalitni oshkor qilmaydi", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("bad key", { status: 401 }));
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    await expect(makeGeminiParser("SECRETKEY")("x")).rejects.toThrow(/401/);
+    await expect(makeGeminiParser("SECRETKEY")("x")).rejects.not.toThrow(/SECRETKEY/);
   });
 });
