@@ -1,0 +1,47 @@
+# Telegram hisobchi
+
+Dizel/benzin sotuvchisi uchun Telegram hisobchi bot. Sotuvlarni oddiy matn bilan yozasiz
+(`Амак хаво 330 лт 15000 карз`), bot yozib boradi, qoldiq litr, qarz, xarajat va foydani hisoblaydi,
+so'rasangiz Excel yuboradi.
+
+- **Hisob-kitob faqat kodda** (`src/calc.ts`). Gemini faqat matndan maydonlarni ajratadi.
+- Stack: Vercel (webhook) + Postgres (Neon/Supabase) + bepul Gemini API + exceljs.
+
+## Buyruqlar (oddiy matn)
+| Yozasiz | Natija |
+|---|---|
+| `Янги рейс Хаётбек 2872 лт 15000` | yangi reys (xarid) |
+| `Али 100 лт 16000 нахт` / `... карз` | sotuv (naqd / qarz). Bir nechta ochiq reys bo'lsa qaysi reysligini so'raydi |
+| `Али 2 млн берди` | qarz to'lovi |
+| `ремонт 50000` / `ремонт 50000 карз` | xarajat |
+| `qoldiq`, `qarzlar` | hisobot |
+| `bekor` | oxirgi yozuvni o'chirish (keyin to'g'risini yozing) |
+| `Хаётбек reysni yop` | reysni yopish |
+| `excel ber` | .xlsx (har reys uchun varaq, Расхот, Карз, Xulosa) |
+
+Mijoz nomlari kirill/lotin va imlo farqlariga qaramay birlashtiriladi (Бобомурод = бобмурод).
+Foyda: sotilganiga foyda = tushum − sotilgan litr × tannarx; qolgan tovar qiymati alohida; sof foyda = u − xarajatlar.
+
+## Ishga tushirish
+1. **Bot**: Telegram'da @BotFather → `/newbot` → token oling.
+2. **Gemini**: https://aistudio.google.com/apikey dan bepul kalit oling.
+3. **Postgres**: https://neon.tech (yoki Supabase) da bepul baza oching, `DATABASE_URL` (connection string) ni oling. Jadvallar birinchi so'rovda avtomatik yaratiladi.
+4. **Vercel**: repo'ni Vercel'ga import qiling va Environment Variables qo'shing:
+   - `TELEGRAM_BOT_TOKEN` — BotFather tokeni
+   - `GEMINI_API_KEY` — Gemini kaliti
+   - `DATABASE_URL` — Postgres manzili
+   - `WEBHOOK_SECRET` — ixtiyoriy, istalgan uzun tasodifiy qator
+   - `ALLOWED_CHAT_IDS` — ixtiyoriy, ruxsat etilgan Telegram user ID'lar (vergul bilan). Bo'sh bo'lsa hamma yoza oladi — albatta to'ldiring.
+   - `GEMINI_MODEL` — ixtiyoriy (default `gemini-2.0-flash`)
+5. Deploy qiling, so'ng webhook'ni ulang (kompyuteringizda, token terminalda qoladi, repo'ga yozilmaydi):
+   ```
+   TELEGRAM_BOT_TOKEN=... node scripts/set-webhook.mjs https://<loyiha>.vercel.app/api/webhook <WEBHOOK_SECRET>
+   ```
+6. Botga `/start` yozing.
+
+## Dev
+```
+npm install
+npm test        # hisob-kitob va handler testlari
+npm run typecheck
+```

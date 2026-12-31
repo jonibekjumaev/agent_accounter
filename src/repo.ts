@@ -1,0 +1,52 @@
+import type { Expense, Payment, Reys, Sale } from "./types.js";
+
+export interface Pending { item: unknown; ask: "reys" }
+
+export interface Repo {
+  reyses(chat: string): Promise<Reys[]>;
+  addReys(chat: string, r: Omit<Reys, "id" | "status">): Promise<Reys>;
+  closeReys(chat: string, id: number): Promise<void>;
+  sales(chat: string): Promise<Sale[]>;
+  addSale(chat: string, s: Omit<Sale, "id">): Promise<Sale>;
+  payments(chat: string): Promise<Payment[]>;
+  addPayment(chat: string, p: Omit<Payment, "id">): Promise<Payment>;
+  expenses(chat: string): Promise<Expense[]>;
+  addExpense(chat: string, e: Omit<Expense, "id">): Promise<Expense>;
+  /** Oxirgi yozuvni o'chiradi, tavsif qaytaradi */
+  undoLast(chat: string): Promise<string | null>;
+  getPending(chat: string): Promise<Pending | null>;
+  setPending(chat: string, p: Pending | null): Promise<void>;
+}
+
+/** Test va lokal sinov uchun xotiradagi repo */
+export class MemoryRepo implements Repo {
+  private seq = 0;
+  private R: (Reys & { chat: string })[] = [];
+  private S: (Sale & { chat: string; t: number })[] = [];
+  private P: (Payment & { chat: string; t: number })[] = [];
+  private E: (Expense & { chat: string; t: number })[] = [];
+  private pend = new Map<string, Pending>();
+  async reyses(c: string) { return this.R.filter((x) => x.chat === c); }
+  async addReys(c: string, r: Omit<Reys, "id" | "status">) { const x = { ...r, id: ++this.seq, status: "open" as const, chat: c }; this.R.push(x); return x; }
+  async closeReys(c: string, id: number) { const r = this.R.find((x) => x.id === id && x.chat === c); if (r) r.status = "closed"; }
+  async sales(c: string) { return this.S.filter((x) => x.chat === c); }
+  async addSale(c: string, s: Omit<Sale, "id">) { const x = { ...s, id: ++this.seq, chat: c, t: this.seq }; this.S.push(x); return x; }
+  async payments(c: string) { return this.P.filter((x) => x.chat === c); }
+  async addPayment(c: string, p: Omit<Payment, "id">) { const x = { ...p, id: ++this.seq, chat: c, t: this.seq }; this.P.push(x); return x; }
+  async expenses(c: string) { return this.E.filter((x) => x.chat === c); }
+  async addExpense(c: string, e: Omit<Expense, "id">) { const x = { ...e, id: ++this.seq, chat: c, t: this.seq }; this.E.push(x); return x; }
+  async undoLast(c: string) {
+    const all = [
+      ...this.S.filter((x) => x.chat === c).map((x) => ({ k: "S", x })),
+      ...this.P.filter((x) => x.chat === c).map((x) => ({ k: "P", x })),
+      ...this.E.filter((x) => x.chat === c).map((x) => ({ k: "E", x })),
+    ].sort((a, b) => b.x.t - a.x.t);
+    const last = all[0];
+    if (!last) return null;
+    if (last.k === "S") { this.S = this.S.filter((s) => s !== last.x); const s = last.x as Sale; return `sotuv: ${s.client} ${s.litres} lt`; }
+    if (last.k === "P") { this.P = this.P.filter((s) => s !== last.x); const p = last.x as Payment; return `to'lov: ${p.client} ${p.amount}`; }
+    this.E = this.E.filter((s) => s !== last.x); const e = last.x as Expense; return `xarajat: ${e.name} ${e.amount}`;
+  }
+  async getPending(c: string) { return this.pend.get(c) ?? null; }
+  async setPending(c: string, p: Pending | null) { if (p) this.pend.set(c, p); else this.pend.delete(c); }
+}
