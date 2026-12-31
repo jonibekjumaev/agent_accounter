@@ -15,12 +15,20 @@ const HELP = `Salom! Men hisobchi botman. Oddiy yozing:
 • Xarajat: <i>ремонт 50000</i> (qarzga bo'lsa <i>карз</i>)
 • Qoldiq/foyda: <i>qoldiq</i> • Qarzlar: <i>qarzlar</i>
 • Oxirgisini bekor qilish: <i>bekor</i>
-• Excel: <i>excel ber</i>`;
+• Excel: <i>excel ber</i>
+<b>Reyslar:</b>
+• Ro'yxat: <i>reyslar</i>
+• Yangi reys: <i>Янги рейс Хаётбек 2000 лт 10500</i>
+• Reysni yopish: <i>Reys 1 ni yop</i>
+• Reysni tanlash: <i>Reys 2 ga o'tish</i> (sotuvlar shunga yoziladi; yoki sotuvda reys nomini yozing)
+• Bitta reysni o'chirish: <i>Reys 2 ni o'chir</i> (tasdiq so'raydi)
+• Hammasini o'chirib boshidan boshlash: <i>hammasini o'chir</i> (tasdiq so'raydi, avval Excel zaxira yuboriladi)`;
 
 const CHAT = `Ha, men sizning hisobchingiz (bugalter) man 🧾 Hisobni yuritaman, sonlarni kod hisoblaydi, xatosiz.
 <b>Yozuv:</b> sotuv <i>Амак хаво 330 лт 15000 карз</i>, kirim <i>Янги рейс Хаётбек 2872 лт 15000</i>, xarajat <i>ремонт 50000</i>, qarz to'lovi <i>Али 2 млн берди</i>.
 <b>Savol:</b> <i>qancha qoldi?</i>, <i>bugun qancha sotildi?</i>, <i>kim qarzdor?</i>, <i>Али qancha qarz?</i>, <i>xarajat qancha?</i>, <i>foyda qancha?</i>
-<b>Fayl:</b> <i>excel ber</i> — hisobot Excel'da. Xato yozsangiz: <i>bekor</i>.`;
+<b>Fayl:</b> <i>excel ber</i> — hisobot Excel'da. Xato yozsangiz: <i>bekor</i>.
+<b>Reyslar:</b> <i>reyslar</i>, <i>Reys 1 ni yop</i>, <i>Reys 2 ga o'tish</i>, <i>Reys 2 ni o'chir</i>, <i>hammasini o'chir</i> (boshidan boshlash, tasdiq bilan).`;
 
 /** Savolga o'xshaydimi yoki botga qaratilganmi (Gemini "unknown" desa ham jim turmaymiz). */
 export function looksAddressed(text: string, botUsername?: string): boolean {
@@ -31,10 +39,12 @@ export function looksAddressed(text: string, botUsername?: string): boolean {
 
 const num = (v: unknown): number | null => (typeof v === "number" && isFinite(v) ? v : null);
 
-function findReys(list: Reys[], q: string | null | undefined): Reys | null {
+/** Raqam ("2", "Reys 2") har doim BARCHA reyslar ro'yxatidagi tartib raqami; `list` — mos kelishi mumkin bo'lganlar. */
+function findReys(list: Reys[], q: string | null | undefined, all: Reys[] = list): Reys | null {
   if (!q) return null;
+  const m = /^\s*(?:reys|рейс|рэйс)?\s*№?\s*(\d+)\s*(?:-?\s*(?:reys|рейс))?\s*$/i.exec(q);
+  if (m) { const r = all[Number(m[1]) - 1]; return r && list.some((x) => x.id === r.id) ? r : null; }
   const k = nameKey(q);
-  if (/^\d+$/.test(q.trim())) { const i = Number(q.trim()); return list[i - 1] ?? null; }
   return list.find((r) => k && (nameKey(r.name) === k || nameKey(r.name).includes(k) || k.includes(nameKey(r.name)))) ?? null;
 }
 
@@ -42,6 +52,11 @@ export interface TextOpts { quiet?: boolean; addressed?: boolean; chatter?: Chat
 
 const YES = /^(ha|xa|ҳа|ха|да|ok|okay|ок|yes|tasdiq|togri|to'g'ri|тўғри|\+|👍)[\s.!]*$/i;
 const NO = /^(yo'q|yoq|йўқ|йук|нет|no|bekor|бекор|отмена|-)[\s.!]*$/i;
+/** "ha, o'chir" — o'chirishni tasdiqlash (boshqa hamma narsa bekor qiladi) */
+const DELETE_YES = /^(ha|xa|ҳа|ха)[\s,.:;!-]*(o['’ʻʼ`‘]?\s?chir(ing|ib\s*tashla)?|ўчир|учир|очир)[\s.!]*$/i;
+/** LLM'siz ham ishlaydigan aniq iboralar */
+const RESET_RE = /^(hammasini|barchasini|hamma\s*narsani|xammasini|все|ҳаммасини|хаммасини|барчасини)\s*(o['’ʻʼ`‘]?chir|tozala|ўчир|учир|очир)\w*[\s.!]*$|^(boshidan\s*boshla\w*|бошидан\s*бошла\w*|reset|\/reset)[\s.!]*$/i;
+const LIST_RE = /^(reyslar|reyslarni\s*(ko['’ʻ`]?rsat|ber)|рейслар|reys\s*ro['’ʻ`]?yxati)[\s.!?]*$/i;
 const plain = (h: string) => h.replace(/<[^>]+>/g, "").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
 
 export async function handleText(repo: Repo, parse: Parser, chat: string, text: string, opts: TextOpts = {}): Promise<Reply> {
@@ -58,18 +73,26 @@ export async function handleText(repo: Repo, parse: Parser, chat: string, text: 
 
 async function route(repo: Repo, parse: Parser, chat: string, text: string, opts: TextOpts): Promise<Reply> {
   const pending = await repo.getPending(chat);
+  if (pending?.ask === "reset" || pending?.ask === "delete_reys") {
+    await repo.setPending(chat, null);
+    if (DELETE_YES.test(text.trim())) return pending.ask === "reset" ? doReset(repo, chat) : doDeleteReys(repo, chat, pending.reysId);
+    return { text: "Bekor qilindi, hech narsa o'chirilmadi." };
+  }
   if (pending?.ask === "confirm") {
     await repo.setPending(chat, null);
     const t = text.trim();
     if (YES.test(t)) return applyConfirmed(repo, chat, pending.items as Item[]);
     if (NO.test(t)) return { text: "Bekor qilindi, hech narsa yozilmadi." };
     // boshqa gap: tasdiqlanmagan yozuvlar tashlanadi, xabar odatdagidek ishlanadi
-  } else if (pending) {
-    const open = (await repo.reyses(chat)).filter((r) => r.status === "open");
-    const chosen = findReys(open, text);
+  } else if (pending?.ask === "reys") {
+    const everyone = await repo.reyses(chat);
+    const chosen = findReys(everyone.filter((r) => r.status === "open"), text, everyone);
     await repo.setPending(chat, null);
     if (chosen) return applyItem(repo, chat, { ...(pending.item as Item), reys: chosen.name });
   }
+  const quick = text.trim();
+  if (RESET_RE.test(quick)) return askReset(repo, chat);
+  if (LIST_RE.test(quick)) return listReyses(repo, chat);
   let items: Item[];
   try { items = await parse(text); }
   catch (e) { console.error("parse error:", e instanceof Error ? e.message : e); return { text: "Kechirasiz, matnni tushunishda xatolik chiqdi. Qaytadan yozing." }; }
@@ -168,6 +191,7 @@ async function applyItem(repo: Repo, chat: string, it: Item): Promise<Reply> {
         name: it.name || it.supplier || `Reys ${all.length + 1}`, supplier: it.supplier ?? it.name ?? null,
         fuel: it.fuel || "dizel", litres, pricePerL: price, extraCost: num(it.extraCost) ?? 0,
       });
+      await repo.setActive(chat, null);
       return { text: `✅ Yangi reys: <b>${r.name}</b>\n${fmt(litres)} lt × ${fmt(price)} = ${fmt(summarizeReys(r, []).purchaseCost)} so'm` };
     }
 
@@ -176,10 +200,14 @@ async function applyItem(repo: Repo, chat: string, it: Item): Promise<Reply> {
       if (!it.client || !litres || !price) return { text: "Sotuvni to'liq yozing: mijoz, litr, narx. Masalan: <i>Али 100 лт 15000 нахт</i>" };
       if (!it.pay) return { text: "Naqdmi yoki qarzmi? (<i>нахт</i> / <i>карз</i>) — sotuvni qaytadan yozing." };
       if (!open.length) return { text: "Avval reys oching: <i>Янги рейс Хаётбек 2872 лт 15000</i>" };
-      let reys = open.length === 1 ? open[0] : findReys(open, it.reys);
+      let reys = open.length === 1 ? open[0] : findReys(open, it.reys, all);
+      if (!reys && open.length > 1 && !it.reys) { // "Reys 2 ga o'tish" bilan tanlangan reys
+        const act = await repo.getActive(chat);
+        reys = open.find((r) => r.id === act) ?? null;
+      }
       if (!reys) {
         await repo.setPending(chat, { item: it, ask: "reys" });
-        return { text: "Qaysi reysdan? Raqamini yoki nomini yozing:\n" + open.map((r, i) => `${i + 1}. ${r.name}`).join("\n") };
+        return { text: "Qaysi reysdan? Raqamini yoki nomini yozing:\n" + open.map((r) => `${all.indexOf(r) + 1}. ${r.name}`).join("\n") };
       }
       const sales = await repo.sales(chat);
       const client = resolveClient(it.client, [...new Set(sales.map((s) => s.client))]);
@@ -209,12 +237,31 @@ async function applyItem(repo: Repo, chat: string, it: Item): Promise<Reply> {
     }
 
     case "close_reys": {
-      const r = findReys(open, it.reys) ?? (open.length === 1 ? open[0] : null);
-      if (!r) return { text: "Qaysi reysni yopay? Nomini yozing." };
+      if (!open.length) return { text: "Ochiq reys yo'q." };
+      const r = it.reys ? findReys(open, it.reys, all) : open.length === 1 ? open[0] : null;
+      if (!r) return { text: (it.reys ? `"${it.reys}" nomli ochiq reys topilmadi.` : "Qaysi reysni yopay?") + " Masalan: <i>Reys 1 ni yop</i>\nOchiq reyslar:\n" + open.map((x) => `${all.indexOf(x) + 1}. ${x.name}`).join("\n") };
       await repo.closeReys(chat, r.id);
+      if ((await repo.getActive(chat)) === r.id) await repo.setActive(chat, null);
       const s = summarizeReys(r, await repo.sales(chat));
       return { text: `🔒 <b>${r.name}</b> yopildi. Qolgan: ${fmt(s.remainingLitres)} lt\nFoyda (tushum − xarid): <b>${fmt(s.profitTotal)}</b>` };
     }
+
+    case "select_reys": {
+      const r = findReys(open, it.reys, all);
+      if (!r) return { text: "Qaysi reysga o'tay? Masalan: <i>Reys 2 ga o'tish</i>. Ochiq reyslar:\n" + (open.length ? open.map((x) => `${all.indexOf(x) + 1}. ${x.name}`).join("\n") : "yo'q") };
+      await repo.setActive(chat, r.id);
+      return { text: `➡️ Endi sotuvlar <b>${r.name}</b> reysiga yoziladi.` };
+    }
+
+    case "delete_reys": {
+      const r = findReys(all, it.reys, all);
+      if (!r) return { text: "Qaysi reysni o'chiray? Masalan: <i>Reys 2 ni o'chir</i>\n" + (all.length ? all.map((x, i) => `${i + 1}. ${x.name}`).join("\n") : "Hali reys yo'q.") };
+      const n = (await repo.sales(chat)).filter((s) => s.reysId === r.id).length;
+      await repo.setPending(chat, { ask: "delete_reys", reysId: r.id });
+      return { text: `⚠️ <b>${r.name}</b> reysi va uning ${n} ta sotuvi o'chiriladi. Qaytarib bo'lmaydi.\nTasdiqlash uchun aynan <b>ha, o'chir</b> deb yozing. Boshqa har qanday javob — bekor qilish.` };
+    }
+
+    case "reset_data": return askReset(repo, chat);
 
     case "status": {
       const list = it.reys ? [findReys(all, it.reys)].filter(Boolean) as Reys[] : open;
@@ -288,12 +335,46 @@ async function answerQuestion(repo: Repo, chat: string, it: Item, all: Reys[], o
       const last = ex.slice(-5).map((e) => `• ${e.name}: ${fmt(e.amount)}${e.isDebt ? " (qarz)" : ""}`);
       return { text: `<b>Xarajat jami: ${fmt(t.total)}</b> (to'langan ${fmt(t.paid)}, qarz ${fmt(t.debt)})\nOxirgilari:\n${last.join("\n")}` };
     }
-    case "reyses": {
-      if (!all.length) return { text: "Hali reys yo'q." };
-      return { text: "<b>Reyslar:</b>\n" + all.map((r, i) => `${i + 1}. ${r.name} — ${fmt(r.litres)} lt × ${fmt(r.pricePerL)} (${r.status === "open" ? "ochiq" : "yopilgan"})`).join("\n") };
-    }
+    case "reyses": return listReyses(repo, chat);
     case "profit":
     case "summary":
     default: return applyItem(repo, chat, { intent: "status", reys: it.reys });
   }
+}
+
+async function listReyses(repo: Repo, chat: string): Promise<Reply> {
+  const all = await repo.reyses(chat);
+  if (!all.length) return { text: "Hali reys yo'q. Ochish: <i>Янги рейс Хаётбек 2000 лт 10500</i>" };
+  const sales = await repo.sales(chat);
+  const act = await repo.getActive(chat);
+  const lines = all.map((r, i) => {
+    const s = summarizeReys(r, sales);
+    const sup = r.supplier && r.supplier !== r.name ? ` (${r.supplier})` : "";
+    return `${i + 1}. <b>${r.name}</b>${sup} — ${r.status === "open" ? "🟢 ochiq" : "🔒 yopilgan"}${act === r.id && r.status === "open" ? " ➡️ tanlangan" : ""}\n   xarid ${fmt(r.litres)} lt × ${fmt(r.pricePerL)}, sotildi ${fmt(s.soldLitres)}, <b>qoldi ${fmt(s.remainingLitres)} lt</b>`;
+  });
+  return { text: "<b>Reyslar:</b>\n" + lines.join("\n") };
+}
+
+/** Hammasini o'chirish: avval nima o'chishini ko'rsatadi, Excel zaxira yuboradi, tasdiq kutadi. */
+async function askReset(repo: Repo, chat: string): Promise<Reply> {
+  const data = { reyses: await repo.reyses(chat), sales: await repo.sales(chat), payments: await repo.payments(chat), expenses: await repo.expenses(chat) };
+  if (!data.reyses.length && !data.sales.length && !data.payments.length && !data.expenses.length) return { text: "O'chiradigan ma'lumot yo'q — hisob bo'sh. Boshlash: <i>Янги рейс Хаётбек 2000 лт 10500</i>" };
+  await repo.setPending(chat, { ask: "reset" });
+  const debts = clientDebts(data.sales, data.payments).length;
+  return {
+    text: `⚠️ <b>Hamma ma'lumot o'chiriladi</b> (faqat shu chatniki):\n• reyslar: ${data.reyses.length}\n• sotuvlar: ${data.sales.length}\n• to'lovlar: ${data.payments.length}\n• xarajatlar: ${data.expenses.length}\n• qarzdor mijozlar: ${debts}\n\nQaytarib bo'lmaydi. Zaxira uchun Excel faylni biriktirdim.\nTasdiqlash uchun aynan <b>ha, o'chir</b> deb yozing. Boshqa har qanday javob — bekor qilish.`,
+    file: { name: "zaxira.xlsx", data: await buildWorkbook(data) },
+  };
+}
+
+async function doReset(repo: Repo, chat: string): Promise<Reply> {
+  await repo.resetChat(chat);
+  return { text: "🗑 Hamma ma'lumot o'chirildi. Boshidan boshlaymiz!\nYangi reys: <i>Янги рейс Хаётбек 2000 лт 10500</i>" };
+}
+
+async function doDeleteReys(repo: Repo, chat: string, id: number): Promise<Reply> {
+  const r = (await repo.reyses(chat)).find((x) => x.id === id);
+  if (!r) return { text: "Bu reys topilmadi (allaqachon o'chirilgan)." };
+  await repo.deleteReys(chat, id);
+  return { text: `🗑 <b>${r.name}</b> reysi va uning sotuvlari o'chirildi.` };
 }

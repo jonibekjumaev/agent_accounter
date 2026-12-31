@@ -1,12 +1,23 @@
 import type { Expense, Payment, Reys, Sale } from "./types.js";
 
-export type Pending = { item: unknown; ask: "reys" } | { items: unknown[]; ask: "confirm" };
+export type Pending =
+  | { item: unknown; ask: "reys" }
+  | { items: unknown[]; ask: "confirm" }
+  | { ask: "reset" }
+  | { ask: "delete_reys"; reysId: number };
 export interface HistoryMsg { role: "user" | "model"; text: string }
 
 export interface Repo {
   reyses(chat: string): Promise<Reys[]>;
   addReys(chat: string, r: Omit<Reys, "id" | "status">): Promise<Reys>;
   closeReys(chat: string, id: number): Promise<void>;
+  /** Reysni va uning sotuvlarini o'chiradi */
+  deleteReys(chat: string, id: number): Promise<void>;
+  /** Shu chatning BARCHA ma'lumotini o'chiradi */
+  resetChat(chat: string): Promise<void>;
+  /** Tanlangan (standart) reys: bir nechta ochiq reysda sotuv shunga yoziladi */
+  getActive(chat: string): Promise<number | null>;
+  setActive(chat: string, id: number | null): Promise<void>;
   sales(chat: string): Promise<Sale[]>;
   addSale(chat: string, s: Omit<Sale, "id">): Promise<Sale>;
   payments(chat: string): Promise<Payment[]>;
@@ -31,9 +42,22 @@ export class MemoryRepo implements Repo {
   private E: (Expense & { chat: string; t: number })[] = [];
   private pend = new Map<string, Pending>();
   private H = new Map<string, HistoryMsg[]>();
+  private A = new Map<string, number>();
   async reyses(c: string) { return this.R.filter((x) => x.chat === c); }
   async addReys(c: string, r: Omit<Reys, "id" | "status">) { const x = { ...r, id: ++this.seq, status: "open" as const, chat: c }; this.R.push(x); return x; }
   async closeReys(c: string, id: number) { const r = this.R.find((x) => x.id === id && x.chat === c); if (r) r.status = "closed"; }
+  async deleteReys(c: string, id: number) {
+    this.R = this.R.filter((x) => !(x.id === id && x.chat === c));
+    this.S = this.S.filter((x) => !(x.reysId === id && x.chat === c));
+    if (this.A.get(c) === id) this.A.delete(c);
+  }
+  async resetChat(c: string) {
+    this.R = this.R.filter((x) => x.chat !== c); this.S = this.S.filter((x) => x.chat !== c);
+    this.P = this.P.filter((x) => x.chat !== c); this.E = this.E.filter((x) => x.chat !== c);
+    this.pend.delete(c); this.H.delete(c); this.A.delete(c);
+  }
+  async getActive(c: string) { return this.A.get(c) ?? null; }
+  async setActive(c: string, id: number | null) { if (id === null) this.A.delete(c); else this.A.set(c, id); }
   async sales(c: string) { return this.S.filter((x) => x.chat === c); }
   async addSale(c: string, s: Omit<Sale, "id">) { const x = { at: new Date().toISOString(), ...s, id: ++this.seq, chat: c, t: this.seq }; this.S.push(x); return x; }
   async payments(c: string) { return this.P.filter((x) => x.chat === c); }

@@ -17,6 +17,7 @@ CREATE TABLE IF NOT EXISTS payment (
 CREATE TABLE IF NOT EXISTS expense (
   id SERIAL PRIMARY KEY, chat TEXT NOT NULL, name TEXT NOT NULL, amount NUMERIC NOT NULL,
   is_debt BOOLEAN NOT NULL DEFAULT false, created_at TIMESTAMPTZ NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS active_reys (chat TEXT PRIMARY KEY, reys_id INT NOT NULL);
 CREATE TABLE IF NOT EXISTS pending (chat TEXT PRIMARY KEY, data JSONB NOT NULL);
 CREATE TABLE IF NOT EXISTS chat_history (
   id SERIAL PRIMARY KEY, chat TEXT NOT NULL, role TEXT NOT NULL, text TEXT NOT NULL,
@@ -46,6 +47,19 @@ export class PgRepo implements Repo {
     return this.reysRow(row);
   }
   async closeReys(c: string, id: number) { await this.q("UPDATE reys SET status='closed' WHERE chat=$1 AND id=$2", [c, id]); }
+  async deleteReys(c: string, id: number) {
+    await this.q("DELETE FROM sale WHERE chat=$1 AND reys_id=$2", [c, id]);
+    await this.q("DELETE FROM reys WHERE chat=$1 AND id=$2", [c, id]);
+    await this.q("DELETE FROM active_reys WHERE chat=$1 AND reys_id=$2", [c, id]);
+  }
+  async resetChat(c: string) {
+    for (const t of ["sale", "payment", "expense", "reys", "pending", "chat_history", "active_reys"]) await this.q(`DELETE FROM ${t} WHERE chat=$1`, [c]);
+  }
+  async getActive(c: string) { const [r] = await this.q("SELECT reys_id FROM active_reys WHERE chat=$1", [c]); return r ? Number(r.reys_id) : null; }
+  async setActive(c: string, id: number | null) {
+    if (id === null) await this.q("DELETE FROM active_reys WHERE chat=$1", [c]);
+    else await this.q("INSERT INTO active_reys(chat,reys_id) VALUES($1,$2) ON CONFLICT (chat) DO UPDATE SET reys_id=$2", [c, id]);
+  }
   async sales(c: string) { return (await this.q("SELECT * FROM sale WHERE chat=$1 ORDER BY id", [c])).map(this.saleRow); }
   async addSale(c: string, s: Omit<Sale, "id">) {
     const [row] = await this.q("INSERT INTO sale(chat,reys_id,client,litres,price,total,kind) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING *", [c, s.reysId, s.client, s.litres, s.price, s.total, s.kind]);
