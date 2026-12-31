@@ -35,8 +35,13 @@ export async function processUpdate(
   if (!msg || typeof msg.text !== "string" || !msg.chat) return null;
   if (msg.from?.is_bot) return null;
   const chatId = msg.chat.id;
+  // /id ruxsat ro'yxatidan oldin ishlaydi (guruh ID'sini bilish uchun) va boshqa hech narsa oshkor qilmaydi.
+  const cmd = normalizeCommand(msg.text.trim(), env.botUsername);
+  if (cmd && /^\/id\s*$/i.test(cmd)) {
+    return { chatId, reply: { text: `Chat ID: <code>${chatId}</code>\nUser ID: <code>${msg.from?.id ?? "?"}</code>` } };
+  }
   if (!isAllowed(env.allowedChatIds, chatId, msg.from?.id)) return null;
-  const text = normalizeCommand(msg.text.trim(), env.botUsername);
+  const text = cmd;
   if (!text) return null;
   const group = msg.chat.type === "group" || msg.chat.type === "supergroup";
   const isHelp = /^\/(start|help)(\s|$)/.test(text);
