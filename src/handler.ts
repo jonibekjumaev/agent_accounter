@@ -35,7 +35,7 @@ export async function handleText(repo: Repo, parse: Parser, chat: string, text: 
   }
   let items: Item[];
   try { items = await parse(text); }
-  catch (e) { if (opts.quiet) console.error(e); return { text: "Kechirasiz, matnni tushunishda xatolik chiqdi. Qaytadan yozing." }; }
+  catch (e) { console.error("parse error:", e instanceof Error ? e.message : e); return { text: "Kechirasiz, matnni tushunishda xatolik chiqdi. Qaytadan yozing." }; }
   if (opts.quiet && items.every((i) => i.intent === "unknown" || i.intent === "help")) return { text: "" };
   if (!items.length) return { text: "Tushunmadim. /help ni bosing." };
   const out: string[] = [];
@@ -53,7 +53,8 @@ async function applyItem(repo: Repo, chat: string, it: Item): Promise<Reply> {
   const open = all.filter((r) => r.status === "open");
 
   switch (it.intent) {
-    case "help": case "unknown": return { text: HELP };
+    case "help": return { text: HELP };
+    case "unknown": return { text: "Men hisob-kitob botiman. Masalan: <i>Янги рейс 2000 лт 10500</i>, <i>Али 100 лт 15000 нахт</i> yoki <i>qoldiq</i>. Batafsil: /help" };
 
     case "new_reys": {
       const litres = num(it.litres), price = num(it.price);

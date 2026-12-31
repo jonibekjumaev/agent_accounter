@@ -33,29 +33,45 @@ intent qiymatlari:
 - debts: qarzlar ro'yxati so'rovi.
 - excel: Excel fayl so'rovi ("excel ber").
 - undo: oxirgi yozuvni bekor qilish/tuzatish ("bekor", "отмена", "хато").
-- help: yordam/salom.
-- unknown: tushunarsiz.
+- help: faqat salom yoki yordam so'rovi.
+- unknown: oddiy suhbat yoki tushunarsiz matn (hisobga aloqasi yo'q).
+Eslatma: "2000 litr dizel keldi narxi 10500" kabi xarid/kelgan tovar xabari = new_reys (litres=2000, price=10500, fuel="dizel", name va supplier matnda bo'lmasa null). Sana yozilsa e'tiborsiz qoldir.
 reys maydoni: matnda reys nomi tilga olingan bo'lsa shu nom, bo'lmasa null.
 Sonlarni oddiy raqam qilib ber (15 000 -> 15000; "15 минг" -> 15000). Bir xabarda bir nechta yozuv bo'lsa, har biri alohida item.`;
 
-export function makeGeminiParser(apiKey: string, model = "gemini-2.0-flash"): Parser {
+export const DEFAULT_MODEL = "gemini-3.8-flash";
+const FALLBACK_MODELS = ["gemini-flash-latest", "gemini-2.5-flash", "gemini-flash-lite-latest", "gemini-2.5-flash-lite"];
+
+export function makeGeminiParser(apiKey: string, model = DEFAULT_MODEL): Parser {
   return async (text) => {
-    const res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
-      {
-        method: "POST",
-        headers: { "content-type": "application/json", "x-goog-api-key": apiKey },
-        body: JSON.stringify({
-          systemInstruction: { parts: [{ text: SYSTEM }] },
-          contents: [{ role: "user", parts: [{ text }] }],
-          generationConfig: { responseMimeType: "application/json", temperature: 0 },
-        }),
-      },
-    );
-    if (!res.ok) throw new Error(`Gemini ${res.status}: ${(await res.text()).slice(0, 200)}`);
-    const data: any = await res.json();
-    const raw = data?.candidates?.[0]?.content?.parts?.[0]?.text ?? "{}";
-    return parseItems(raw);
+    const models = [model, ...FALLBACK_MODELS.filter((m) => m !== model)];
+    let lastErr: Error | null = null;
+    for (const m of models) {
+      const res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json", "x-goog-api-key": apiKey },
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: SYSTEM }] },
+            contents: [{ role: "user", parts: [{ text }] }],
+            generationConfig: { responseMimeType: "application/json", temperature: 0 },
+          }),
+        },
+      );
+      if (res.ok) {
+        const data: any = await res.json();
+        const raw = data?.candidates?.[0]?.content?.parts?.[0]?.text ?? "{}";
+        return parseItems(raw);
+      }
+      const body = (await res.text()).slice(0, 300);
+      lastErr = new Error(`Gemini ${res.status} (model ${m}): ${body}`);
+      console.error(lastErr.message);
+      // faqat "model topilmadi" bo'lsa keyingi modelga o'tamiz
+      if (res.status !== 404 && res.status !== 400) break;
+      if (res.status === 400 && !/model|not supported|not found/i.test(body)) break;
+    }
+    throw lastErr!;
   };
 }
 
