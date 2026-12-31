@@ -40,36 +40,58 @@ reys maydoni: matnda reys nomi tilga olingan bo'lsa shu nom, bo'lmasa null.
 Sonlarni oddiy raqam qilib ber (15 000 -> 15000; "15 минг" -> 15000). Bir xabarda bir nechta yozuv bo'lsa, har biri alohida item.`;
 
 export const DEFAULT_MODEL = "gemini-3.8-flash";
-const FALLBACK_MODELS = ["gemini-flash-latest", "gemini-2.5-flash", "gemini-flash-lite-latest", "gemini-2.5-flash-lite"];
+const FALLBACK_MODELS = ["gemini-2.5-flash-lite", "gemini-2.5-flash", "gemini-flash-lite-latest", "gemini-flash-latest"];
+const REQUEST_TIMEOUT_MS = 8000;
+const BUDGET_MS = 22000; // vercel maxDuration = 30s
 
-export function makeGeminiParser(apiKey: string, model = DEFAULT_MODEL): Parser {
+export interface GeminiOpts { sleep?: (ms: number) => Promise<void>; passes?: number; backoffMs?: number }
+
+export function makeGeminiParser(apiKey: string, model = DEFAULT_MODEL, opts: GeminiOpts = {}): Parser {
+  const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const passes = opts.passes ?? 2;
+  const backoffMs = opts.backoffMs ?? 1000;
   return async (text) => {
     const models = [model, ...FALLBACK_MODELS.filter((m) => m !== model)];
+    const started = Date.now();
     let lastErr: Error | null = null;
-    for (const m of models) {
-      const res = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent`,
-        {
-          method: "POST",
-          headers: { "content-type": "application/json", "x-goog-api-key": apiKey },
-          body: JSON.stringify({
-            systemInstruction: { parts: [{ text: SYSTEM }] },
-            contents: [{ role: "user", parts: [{ text }] }],
-            generationConfig: { responseMimeType: "application/json", temperature: 0 },
-          }),
-        },
-      );
-      if (res.ok) {
-        const data: any = await res.json();
-        const raw = data?.candidates?.[0]?.content?.parts?.[0]?.text ?? "{}";
-        return parseItems(raw);
+    for (let pass = 0; pass < passes; pass++) {
+      if (pass > 0) await sleep(backoffMs * pass);
+      let retryable = false;
+      for (const m of models) {
+        if (Date.now() - started > BUDGET_MS) throw lastErr ?? new Error("Gemini: vaqt tugadi");
+        let res: Response;
+        try {
+          res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent`, {
+            method: "POST",
+            headers: { "content-type": "application/json", "x-goog-api-key": apiKey },
+            signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+            body: JSON.stringify({
+              systemInstruction: { parts: [{ text: SYSTEM }] },
+              contents: [{ role: "user", parts: [{ text }] }],
+              generationConfig: { responseMimeType: "application/json", temperature: 0 },
+            }),
+          });
+        } catch (e) {
+          lastErr = new Error(`Gemini network (model ${m}): ${e instanceof Error ? e.message : e}`);
+          console.error(lastErr.message);
+          retryable = true;
+          continue;
+        }
+        if (res.ok) {
+          const data: any = await res.json();
+          const raw = data?.candidates?.[0]?.content?.parts?.[0]?.text ?? "{}";
+          return parseItems(raw);
+        }
+        const body = (await res.text()).slice(0, 300);
+        lastErr = new Error(`Gemini ${res.status} (model ${m}): ${body}`);
+        console.error(lastErr.message);
+        // kalit/ruxsat xatosi: boshqa model yordam bermaydi
+        if (res.status === 401 || res.status === 403) throw lastErr;
+        if (res.status === 429 || res.status >= 500) retryable = true;
+        else if (res.status === 400 && !/model|not supported|not found/i.test(body)) throw lastErr;
+        // 404/429/5xx/model xatosi: keyingi modelga o'tamiz
       }
-      const body = (await res.text()).slice(0, 300);
-      lastErr = new Error(`Gemini ${res.status} (model ${m}): ${body}`);
-      console.error(lastErr.message);
-      // faqat "model topilmadi" bo'lsa keyingi modelga o'tamiz
-      if (res.status !== 404 && res.status !== 400) break;
-      if (res.status === 400 && !/model|not supported|not found/i.test(body)) break;
+      if (!retryable) break;
     }
     throw lastErr!;
   };
