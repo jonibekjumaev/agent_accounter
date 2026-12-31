@@ -46,18 +46,77 @@ reys maydoni: matnda reys nomi tilga olingan bo'lsa shu nom, bo'lmasa null.
 Sonlarni oddiy raqam qilib ber (15 000 -> 15000; "15 минг" -> 15000). Bir xabarda bir nechta yozuv bo'lsa, har biri alohida item.`;
 
 export const DEFAULT_MODEL = "gemini-3.8-flash";
-const FALLBACK_MODELS = ["gemini-2.5-flash-lite", "gemini-2.5-flash", "gemini-flash-lite-latest", "gemini-flash-latest"];
+// models.list ishlamasa ishlatiladigan zaxira ro'yxat (yangisi oldin)
+export const FALLBACK_MODELS = [
+  "gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-3.5-flash",
+  "gemini-2.5-flash-lite", "gemini-2.5-flash", "gemini-flash-lite-latest", "gemini-flash-latest",
+];
+const API = "https://generativelanguage.googleapis.com/v1beta";
 const REQUEST_TIMEOUT_MS = 8000;
+const LIST_TIMEOUT_MS = 5000;
 const BUDGET_MS = 22000; // vercel maxDuration = 30s
+const CACHE_TTL_MS = 60 * 60 * 1000;
+
+/** Model nomidan reyting: yuqori = yaxshi. Mos kelmasa null. */
+export function rankModel(name: string): number | null {
+  const id = name.replace(/^models\//, "");
+  const m = /^gemini-(\d+(?:\.\d+)?)-(flash-lite|flash)(?:-(.+))?$/.exec(id);
+  if (!m) return null;
+  const suffix = m[3] ?? "";
+  // rasm/ovoz/live/embedding va boshqa maxsus modellar kerak emas
+  if (/image|tts|audio|live|embed|robot|computer|thinking|customtools|vision|native/i.test(suffix)) return null;
+  const version = parseFloat(m[1]);
+  const lite = m[2] === "flash-lite" ? 1 : 0; // bepul limit va tezlik uchun lite oldin
+  const stable = suffix === "" ? 2 : /^\d{3}$/.test(suffix) ? 1 : 0; // preview/exp keyin
+  return version * 1000 + lite * 10 + stable;
+}
+
+/** models.list javobidan generateContent qo'llaydigan modellarni reyting bo'yicha tartiblaydi. */
+export function pickModels(list: any): string[] {
+  const arr: any[] = Array.isArray(list?.models) ? list.models : [];
+  return arr
+    .filter((x) => typeof x?.name === "string" && (!Array.isArray(x.supportedGenerationMethods) || x.supportedGenerationMethods.includes("generateContent")))
+    .map((x) => ({ id: String(x.name).replace(/^models\//, ""), r: rankModel(x.name) }))
+    .filter((x): x is { id: string; r: number } => x.r !== null)
+    .sort((a, b) => b.r - a.r)
+    .map((x) => x.id);
+}
+
+let cache: { key: string; at: number; models: string[] } | null = null;
+export function resetModelCache() { cache = null; }
+
+async function discoverModels(apiKey: string): Promise<string[]> {
+  if (cache && cache.key === apiKey && Date.now() - cache.at < CACHE_TTL_MS) return cache.models;
+  try {
+    const res = await fetch(`${API}/models?pageSize=200`, {
+      headers: { "x-goog-api-key": apiKey },
+      signal: AbortSignal.timeout(LIST_TIMEOUT_MS),
+    });
+    if (res.ok) {
+      const models = pickModels(await res.json());
+      if (models.length) {
+        cache = { key: apiKey, at: Date.now(), models };
+        return models;
+      }
+    } else {
+      console.error(`Gemini models.list ${res.status}`);
+    }
+  } catch (e) {
+    console.error(`Gemini models.list xato: ${e instanceof Error ? e.message : e}`);
+  }
+  return [];
+}
 
 export interface GeminiOpts { sleep?: (ms: number) => Promise<void>; passes?: number; backoffMs?: number }
 
-export function makeGeminiParser(apiKey: string, model = DEFAULT_MODEL, opts: GeminiOpts = {}): Parser {
+/** model berilsa (GEMINI_MODEL) u birinchi sinaladi; berilmasa models.list dan avtomatik tanlanadi. */
+export function makeGeminiParser(apiKey: string, model?: string, opts: GeminiOpts = {}): Parser {
   const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   const passes = opts.passes ?? 2;
   const backoffMs = opts.backoffMs ?? 1000;
   return async (text) => {
-    const models = [model, ...FALLBACK_MODELS.filter((m) => m !== model)];
+    const discovered = await discoverModels(apiKey);
+    const models = [...new Set([...(model ? [model] : []), ...discovered, ...FALLBACK_MODELS])];
     const started = Date.now();
     let lastErr: Error | null = null;
     for (let pass = 0; pass < passes; pass++) {
@@ -67,7 +126,7 @@ export function makeGeminiParser(apiKey: string, model = DEFAULT_MODEL, opts: Ge
         if (Date.now() - started > BUDGET_MS) throw lastErr ?? new Error("Gemini: vaqt tugadi");
         let res: Response;
         try {
-          res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent`, {
+          res = await fetch(`${API}/models/${m}:generateContent`, {
             method: "POST",
             headers: { "content-type": "application/json", "x-goog-api-key": apiKey },
             signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
@@ -93,9 +152,9 @@ export function makeGeminiParser(apiKey: string, model = DEFAULT_MODEL, opts: Ge
         console.error(lastErr.message);
         // kalit/ruxsat xatosi: boshqa model yordam bermaydi
         if (res.status === 401 || res.status === 403) throw lastErr;
+        if (res.status === 404) { cache = null; continue; } // model olib tashlangan: keyingisiga, keyingi safar ro'yxat qayta olinadi
         if (res.status === 429 || res.status >= 500) retryable = true;
         else if (res.status === 400 && !/model|not supported|not found/i.test(body)) throw lastErr;
-        // 404/429/5xx/model xatosi: keyingi modelga o'tamiz
       }
       if (!retryable) break;
     }
