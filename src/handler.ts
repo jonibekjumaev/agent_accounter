@@ -25,7 +25,7 @@ function findReys(list: Reys[], q: string | null | undefined): Reys | null {
   return list.find((r) => k && (nameKey(r.name) === k || nameKey(r.name).includes(k) || k.includes(nameKey(r.name)))) ?? null;
 }
 
-export async function handleText(repo: Repo, parse: Parser, chat: string, text: string): Promise<Reply> {
+export async function handleText(repo: Repo, parse: Parser, chat: string, text: string, opts: { quiet?: boolean } = {}): Promise<Reply> {
   const pending = await repo.getPending(chat);
   if (pending) {
     const open = (await repo.reyses(chat)).filter((r) => r.status === "open");
@@ -35,7 +35,8 @@ export async function handleText(repo: Repo, parse: Parser, chat: string, text: 
   }
   let items: Item[];
   try { items = await parse(text); }
-  catch (e) { return { text: "Kechirasiz, matnni tushunishda xatolik chiqdi. Qaytadan yozing." }; }
+  catch (e) { if (opts.quiet) console.error(e); return { text: "Kechirasiz, matnni tushunishda xatolik chiqdi. Qaytadan yozing." }; }
+  if (opts.quiet && items.every((i) => i.intent === "unknown" || i.intent === "help")) return { text: "" };
   if (!items.length) return { text: "Tushunmadim. /help ni bosing." };
   const out: string[] = [];
   let file: Reply["file"];
