@@ -47,7 +47,7 @@ export function isAllowed(allowedCsv: string | undefined, chatId: number, userId
 /** null = jim turish. */
 export async function processUpdate(
   upd: TgUpdate, repo: Repo, parse: Parser,
-  env: { allowedChatIds?: string; botUsername?: string },
+  env: { allowedChatIds?: string; botUsername?: string; requireMention?: boolean },
   ai: Ai = {},
 ): Promise<{ chatId: number; reply: Reply } | null> {
   const msg = upd?.message;
@@ -70,7 +70,7 @@ export async function processUpdate(
   const addressed = repliedToBot || looksAddressed(text, env.botUsername);
   const reply = isHelp
     ? await handleText(repo, async () => [{ intent: "help" }], String(chatId), text)
-    : await handleText(repo, parse, String(chatId), text, { quiet: group, addressed, chatter: ai.chatter });
+    : await handleText(repo, parse, String(chatId), text, { quiet: group && !!env.requireMention, addressed, chatter: ai.chatter });
   if (!reply.text && !reply.file) return null;
   return { chatId, reply };
 }
@@ -80,7 +80,7 @@ type Msg = NonNullable<TgUpdate["message"]>;
 /** Rasm va ovozli xabarlar. Guruhda faqat botga qaratilgan bo'lsa (reply yoki @bot izohi). */
 async function processMedia(
   msg: Msg, repo: Repo, parse: Parser,
-  env: { allowedChatIds?: string; botUsername?: string }, ai: Ai,
+  env: { allowedChatIds?: string; botUsername?: string; requireMention?: boolean }, ai: Ai,
 ): Promise<{ chatId: number; reply: Reply } | null> {
   const chatId = msg.chat.id;
   const photo = msg.photo?.length ? msg.photo : null;
@@ -90,7 +90,7 @@ async function processMedia(
   const group = msg.chat.type === "group" || msg.chat.type === "supergroup";
   const caption = (msg.caption ?? "").trim();
   const repliedToBot = !!msg.reply_to_message?.from?.is_bot;
-  if (group && !(repliedToBot || looksAddressed(caption, env.botUsername))) return null;
+  if (group && env.requireMention && !(repliedToBot || looksAddressed(caption, env.botUsername))) return null;
   const say = (text: string) => ({ chatId, reply: { text } });
   if (!ai.download) return null;
 

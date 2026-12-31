@@ -28,7 +28,7 @@ Foyda: sotilganiga foyda = tushum − sotilgan litr × tannarx; qolgan tovar qiy
 - Hisob savollari (qoldiq, qarz, foyda) baribir **kodda** hisoblanadi; erkin suhbatda Gemini'ga faqat kod hisoblagan faktlar beriladi.
 - **Rasm**: qo'lda yozilgan ro'yxat/chek bo'lsa bot yozuvlarni ko'rsatadi va tasdiq (`ha`) so'raydi, tasdiqsiz yozmaydi. Boshqa rasm bo'lsa tasvirlab/savolga javob beradi.
 - **Ovozli xabar** (3 daqiqagacha): matnga aylantirilib oddiy xabardek ishlanadi.
-- Guruhda faqat murojaat bo'lsa javob beradi (@bot, bot xabariga reply, `?`, "bot"). Rasm/ovoz guruhda faqat bot xabariga reply yoki izohda @bot bo'lsa.
+- Ruxsat etilgan guruhda bot har bir xabarga (matn, rasm, ovoz) javob beradi. Faqat murojaatga javob berishi uchun `GROUP_REQUIRE_MENTION=true` qo'ying (@bot, bot xabariga reply, `?`, "bot").
 - Uzun javoblar 4096 belgi chegarasida bo'lib yuboriladi. Bepul limit tugasa bot "keyinroq urinib ko'ring" deydi.
 
 ## Ishga tushirish
@@ -46,13 +46,14 @@ Foyda: sotilganiga foyda = tushum − sotilgan litr × tannarx; qolgan tovar qiy
    ```
    TELEGRAM_BOT_TOKEN=... node scripts/set-webhook.mjs https://<loyiha>.vercel.app/api/webhook <WEBHOOK_SECRET>
    ```
+   - `GROUP_REQUIRE_MENTION` — ixtiyoriy, `true` bo'lsa guruhda faqat murojaatga javob beradi (standart: hammasiga javob)
    - `BOT_USERNAME` — ixtiyoriy, botning @username'i (`@`siz); guruhda boshqa botga yozilgan `/buyruq@boshqa_bot` ni e'tiborsiz qoldiradi
 6. Botga `/start` yozing.
 
 ### Guruhda ishlatish
 - Botni guruhga qo'shing. BotFather → `/mybots` → bot → Bot Settings → Group Privacy → **Turn off** (aks holda bot oddiy matnlarni ko'rmaydi, faqat `/buyruq`larni).
 - Guruhdagi barcha a'zolar bitta umumiy hisobni yuritadi (hisob guruh ID'siga bog'langan).
-- Guruhda bot tushunmagan oddiy suhbatga javob bermaydi (jim turadi).
+- `GROUP_REQUIRE_MENTION=true` bo'lsa bot guruhdagi odamlar o'rtasidagi oddiy suhbatga javob bermaydi (jim turadi). Katta guruhda shuni yoqing.
 - Guruh ID'ni bilish uchun guruhda `/id` yozing: bot chat ID va sizning user ID'ingizni qaytaradi. `/id` `ALLOWED_CHAT_IDS`dan oldin ishlaydi (ro'yxatda bo'lmasa ham), boshqa hech narsa ko'rsatmaydi.
 
 ## Dev

@@ -105,11 +105,13 @@ describe("telegram update: rasm va ovoz", () => {
     ...over,
   });
   const photoMsg = (type = "private", caption?: string) => ({ message: { chat: { id: 5, type }, from: { id: 1 }, photo: [{ file_id: "a", file_size: 10 }, { file_id: "b", file_size: 20 }], caption } });
-  it("shaxsiy chatda rasm ishlanadi, guruhda faqat murojaat bo'lsa", async () => {
+  it("guruhda standart hammasiga javob; requireMention bo'lsa faqat murojaat", async () => {
     const repo = new MemoryRepo();
     expect((await processUpdate(photoMsg(), repo, script(), {}, ai()))?.reply.text).toContain("1 ta yozuv");
-    expect(await processUpdate(photoMsg("supergroup"), repo, script(), {}, ai())).toBeNull();
-    expect(await processUpdate(photoMsg("supergroup", "@hisob_bot mana"), repo, script(), { botUsername: "hisob_bot" }, ai())).not.toBeNull();
+    expect(await processUpdate(photoMsg("supergroup"), repo, script(), {}, ai())).not.toBeNull();
+    const strict = { botUsername: "hisob_bot", requireMention: true };
+    expect(await processUpdate(photoMsg("supergroup"), repo, script(), strict, ai())).toBeNull();
+    expect(await processUpdate(photoMsg("supergroup", "@hisob_bot mana"), repo, script(), strict, ai())).not.toBeNull();
   });
   it("ovoz matnga aylanib oddiy xabardek ishlanadi", async () => {
     const repo = new MemoryRepo();
