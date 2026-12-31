@@ -1,16 +1,33 @@
+import type { Chatter, Media, Transcriber, Vision } from "./chat.js";
 import type { Parser } from "./gemini.js";
-import { handleText, looksAddressed, type Reply } from "./handler.js";
+import { handlePhoto, handleText, looksAddressed, type Reply } from "./handler.js";
 import type { Repo } from "./repo.js";
 
 /** Telegram update'dan kerakli qismi. */
 export interface TgUpdate {
   message?: {
     text?: string;
+    caption?: string;
+    photo?: { file_id: string; file_size?: number }[];
+    voice?: { file_id: string; duration?: number; mime_type?: string; file_size?: number };
+    audio?: { file_id: string; duration?: number; mime_type?: string; file_size?: number };
     chat: { id: number; type?: string };
     from?: { id: number; is_bot?: boolean };
     reply_to_message?: { from?: { is_bot?: boolean; username?: string } };
   };
 }
+
+/** Gemini imkoniyatlari (chat, rasm, ovoz). Yo'q bo'lsa bot eski, faqat-hisob rejimida ishlaydi. */
+export interface Ai {
+  chatter?: Chatter;
+  vision?: Vision;
+  transcribe?: Transcriber;
+  download?: (fileId: string) => Promise<Media>;
+}
+
+const MAX_PHOTO_BYTES = 6_000_000;
+const MAX_VOICE_BYTES = 8_000_000;
+const MAX_VOICE_SEC = 180;
 
 /** "/start@my_bot arg" -> "/start arg". Boshqa botga yo'naltirilgan buyruq -> null. */
 export function normalizeCommand(text: string, botUsername?: string): string | null {
@@ -31,10 +48,12 @@ export function isAllowed(allowedCsv: string | undefined, chatId: number, userId
 export async function processUpdate(
   upd: TgUpdate, repo: Repo, parse: Parser,
   env: { allowedChatIds?: string; botUsername?: string },
+  ai: Ai = {},
 ): Promise<{ chatId: number; reply: Reply } | null> {
   const msg = upd?.message;
-  if (!msg || typeof msg.text !== "string" || !msg.chat) return null;
+  if (!msg || !msg.chat) return null;
   if (msg.from?.is_bot) return null;
+  if (typeof msg.text !== "string") return processMedia(msg, repo, parse, env, ai);
   const chatId = msg.chat.id;
   // /id ruxsat ro'yxatidan oldin ishlaydi (guruh ID'sini bilish uchun) va boshqa hech narsa oshkor qilmaydi.
   const cmd = normalizeCommand(msg.text.trim(), env.botUsername);
@@ -51,7 +70,53 @@ export async function processUpdate(
   const addressed = repliedToBot || looksAddressed(text, env.botUsername);
   const reply = isHelp
     ? await handleText(repo, async () => [{ intent: "help" }], String(chatId), text)
-    : await handleText(repo, parse, String(chatId), text, { quiet: group, addressed });
+    : await handleText(repo, parse, String(chatId), text, { quiet: group, addressed, chatter: ai.chatter });
   if (!reply.text && !reply.file) return null;
   return { chatId, reply };
+}
+
+type Msg = NonNullable<TgUpdate["message"]>;
+
+/** Rasm va ovozli xabarlar. Guruhda faqat botga qaratilgan bo'lsa (reply yoki @bot izohi). */
+async function processMedia(
+  msg: Msg, repo: Repo, parse: Parser,
+  env: { allowedChatIds?: string; botUsername?: string }, ai: Ai,
+): Promise<{ chatId: number; reply: Reply } | null> {
+  const chatId = msg.chat.id;
+  const photo = msg.photo?.length ? msg.photo : null;
+  const voice = msg.voice ?? msg.audio ?? null;
+  if (!photo && !voice) return null;
+  if (!isAllowed(env.allowedChatIds, chatId, msg.from?.id)) return null;
+  const group = msg.chat.type === "group" || msg.chat.type === "supergroup";
+  const caption = (msg.caption ?? "").trim();
+  const repliedToBot = !!msg.reply_to_message?.from?.is_bot;
+  if (group && !(repliedToBot || looksAddressed(caption, env.botUsername))) return null;
+  const say = (text: string) => ({ chatId, reply: { text } });
+  if (!ai.download) return null;
+
+  if (photo) {
+    if (!ai.vision) return say("Rasm o'qish hozir yoqilmagan.");
+    // eng kattasi, lekin juda og'ir bo'lmasa
+    const pick = [...photo].reverse().find((p) => !p.file_size || p.file_size <= MAX_PHOTO_BYTES);
+    if (!pick) return say("Rasm juda katta. Kichikroq (siqilgan) rasm yuboring.");
+    let img: Media;
+    try { img = await ai.download(pick.file_id); }
+    catch (e) { console.error("rasm yuklash xato:", e instanceof Error ? e.message : e); return say("Rasmni yuklab bo'lmadi, qayta yuboring."); }
+    return { chatId, reply: await handlePhoto(repo, ai.vision, String(chatId), { ...img, mime: img.mime || "image/jpeg" }, caption) };
+  }
+
+  if (!ai.transcribe) return say("Ovozli xabarni o'qish hozir yoqilmagan.");
+  if ((voice!.duration ?? 0) > MAX_VOICE_SEC || (voice!.file_size ?? 0) > MAX_VOICE_BYTES) return say("Ovozli xabar juda uzun. 3 daqiqadan qisqa yuboring.");
+  let transcript: string;
+  try {
+    const audio = await ai.download(voice!.file_id);
+    transcript = await ai.transcribe({ ...audio, mime: voice!.mime_type || audio.mime || "audio/ogg" });
+  } catch (e) {
+    console.error("ovoz xato:", e instanceof Error ? e.message : e);
+    return say("Ovozni hozir eshitib bo'lmadi (Gemini limiti yoki tarmoq). Matn qilib yozing yoki keyinroq urinib ko'ring.");
+  }
+  if (!transcript) return say("Ovozdan gap topilmadi.");
+  const esc = transcript.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  const reply = await handleText(repo, parse, String(chatId), transcript, { quiet: false, addressed: true, chatter: ai.chatter });
+  return { chatId, reply: { ...reply, text: `🎤 <i>${esc}</i>\n\n${reply.text}`.trim() } };
 }

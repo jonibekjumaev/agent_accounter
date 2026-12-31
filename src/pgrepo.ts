@@ -1,6 +1,6 @@
 import pg from "pg";
 import type { Expense, Payment, Reys, Sale } from "./types.js";
-import type { Pending, Repo } from "./repo.js";
+import type { HistoryMsg, Pending, Repo } from "./repo.js";
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS reys (
@@ -18,6 +18,10 @@ CREATE TABLE IF NOT EXISTS expense (
   id SERIAL PRIMARY KEY, chat TEXT NOT NULL, name TEXT NOT NULL, amount NUMERIC NOT NULL,
   is_debt BOOLEAN NOT NULL DEFAULT false, created_at TIMESTAMPTZ NOT NULL DEFAULT now());
 CREATE TABLE IF NOT EXISTS pending (chat TEXT PRIMARY KEY, data JSONB NOT NULL);
+CREATE TABLE IF NOT EXISTS chat_history (
+  id SERIAL PRIMARY KEY, chat TEXT NOT NULL, role TEXT NOT NULL, text TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now());
+CREATE INDEX IF NOT EXISTS chat_history_chat_idx ON chat_history(chat, id);
 `;
 
 const n = (v: unknown) => Number(v);
@@ -72,6 +76,15 @@ export class PgRepo implements Repo {
   async setPending(c: string, p: Pending | null) {
     if (!p) await this.q("DELETE FROM pending WHERE chat=$1", [c]);
     else await this.q("INSERT INTO pending(chat,data) VALUES($1,$2) ON CONFLICT (chat) DO UPDATE SET data=$2", [c, JSON.stringify(p)]);
+  }
+  async history(c: string, limit: number): Promise<HistoryMsg[]> {
+    const rows = await this.q("SELECT role, text FROM chat_history WHERE chat=$1 ORDER BY id DESC LIMIT $2", [c, limit]);
+    return rows.reverse().map((r: any) => ({ role: r.role, text: r.text }));
+  }
+  async addHistory(c: string, m: HistoryMsg) {
+    await this.q("INSERT INTO chat_history(chat,role,text) VALUES($1,$2,$3)", [c, m.role, m.text]);
+    // faqat oxirgi 30 tasi saqlanadi
+    await this.q("DELETE FROM chat_history WHERE chat=$1 AND id <= (SELECT id FROM chat_history WHERE chat=$1 ORDER BY id DESC OFFSET 30 LIMIT 1)", [c]);
   }
 }
 
