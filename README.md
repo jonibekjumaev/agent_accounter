@@ -31,13 +31,20 @@ Foyda: sotilganiga foyda = tushum − sotilgan litr × tannarx; qolgan tovar qiy
    - `GEMINI_API_KEY` — Gemini kaliti
    - `DATABASE_URL` — Postgres manzili
    - `WEBHOOK_SECRET` — ixtiyoriy, istalgan uzun tasodifiy qator
-   - `ALLOWED_CHAT_IDS` — ixtiyoriy, ruxsat etilgan Telegram user ID'lar (vergul bilan). Bo'sh bo'lsa hamma yoza oladi — albatta to'ldiring.
+   - `ALLOWED_CHAT_IDS` — ixtiyoriy, ruxsat etilgan guruh ID (masalan `-1001234567890`) yoki user ID'lar (vergul bilan). Bo'sh bo'lsa hamma yoza oladi — albatta to'ldiring.
    - `GEMINI_MODEL` — ixtiyoriy (default `gemini-2.0-flash`)
 5. Deploy qiling, so'ng webhook'ni ulang (kompyuteringizda, token terminalda qoladi, repo'ga yozilmaydi):
    ```
    TELEGRAM_BOT_TOKEN=... node scripts/set-webhook.mjs https://<loyiha>.vercel.app/api/webhook <WEBHOOK_SECRET>
    ```
+   - `BOT_USERNAME` — ixtiyoriy, botning @username'i (`@`siz); guruhda boshqa botga yozilgan `/buyruq@boshqa_bot` ni e'tiborsiz qoldiradi
 6. Botga `/start` yozing.
+
+### Guruhda ishlatish
+- Botni guruhga qo'shing. BotFather → `/mybots` → bot → Bot Settings → Group Privacy → **Turn off** (aks holda bot oddiy matnlarni ko'rmaydi, faqat `/buyruq`larni).
+- Guruhdagi barcha a'zolar bitta umumiy hisobni yuritadi (hisob guruh ID'siga bog'langan).
+- Guruhda bot tushunmagan oddiy suhbatga javob bermaydi (jim turadi).
+- Guruh ID'ni bilish uchun vaqtincha `ALLOWED_CHAT_IDS`ni bo'sh qoldirib, Vercel loglarida yoki @RawDataBot orqali ko'ring.
 
 ## Dev
 ```
