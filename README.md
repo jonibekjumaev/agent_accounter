@@ -32,7 +32,7 @@ Foyda: sotilganiga foyda = tushum − sotilgan litr × tannarx; qolgan tovar qiy
    - `DATABASE_URL` — Postgres manzili
    - `WEBHOOK_SECRET` — ixtiyoriy, istalgan uzun tasodifiy qator
    - `ALLOWED_CHAT_IDS` — ixtiyoriy, ruxsat etilgan guruh ID (masalan `-1001234567890`) yoki user ID'lar (vergul bilan). Bo'sh bo'lsa hamma yoza oladi — albatta to'ldiring.
-   - `GEMINI_MODEL` — ixtiyoriy (default `gemini-2.0-flash`)
+   - `GEMINI_MODEL` — ixtiyoriy. Bo'sh qoldirilsa bot `models.list` orqali eng yangi flash/flash-lite modelni o'zi tanlaydi (404 bo'lsa keyingisiga o'tadi)
 5. Deploy qiling, so'ng webhook'ni ulang (kompyuteringizda, token terminalda qoladi, repo'ga yozilmaydi):
    ```
    TELEGRAM_BOT_TOKEN=... node scripts/set-webhook.mjs https://<loyiha>.vercel.app/api/webhook <WEBHOOK_SECRET>

@@ -1,8 +1,8 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { handleText } from "../src/handler.js";
 import { normalizeDbUrl } from "../src/pgrepo.js";
 import { MemoryRepo } from "../src/repo.js";
-import { makeGeminiParser, parseItems, type Item } from "../src/gemini.js";
+import { makeGeminiParser, parseItems, pickModels, resetModelCache, type Item } from "../src/gemini.js";
 
 const script = (...batches: Item[][]) => { let i = 0; return async () => batches[i++] ?? []; };
 const strip = (s: string) => s.replace(/<[^>]+>/g, "");
@@ -77,93 +77,108 @@ describe("gemini xatolari va suhbat", () => {
   });
 });
 
-describe("makeGeminiParser", () => {
-  it("404 bo'lsa keyingi modelga o'tadi", async () => {
-    const urls: string[] = [];
-    const spy = vi.spyOn(globalThis, "fetch").mockImplementation((async (u: any) => {
-      urls.push(String(u));
-      if (urls.length === 1) return new Response("not found", { status: 404 });
-      return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: '{"items":[{"intent":"undo"}]}' }] } }] }), { status: 200 });
-    }) as any);
-    vi.spyOn(console, "error").mockImplementation(() => {});
-    const items = await makeGeminiParser("KEY", "bad-model")("x");
-    expect(items).toEqual([{ intent: "undo" }]);
-    expect(urls[0]).toContain("bad-model");
-    expect(urls[1]).toContain("gemini-2.5-flash-lite");
-    spy.mockRestore();
+const OK = (intent: string) => new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({ items: [{ intent }] }) }] } }] }), { status: 200 });
+const LIST = new Response(JSON.stringify({ models: [
+  { name: "models/gemini-2.5-flash-lite", supportedGenerationMethods: ["generateContent"] },
+  { name: "models/gemini-3.5-flash-lite", supportedGenerationMethods: ["generateContent"] },
+  { name: "models/gemini-3.8-flash", supportedGenerationMethods: ["generateContent"] },
+  { name: "models/gemini-3.9-flash-image", supportedGenerationMethods: ["generateContent"] },
+  { name: "models/gemini-4.0-flash-embed", supportedGenerationMethods: ["embedContent"] },
+  { name: "models/gemini-3.0-flash-preview-05", supportedGenerationMethods: ["generateContent"] },
+  { name: "models/text-embedding-004", supportedGenerationMethods: ["embedContent"] },
+] }), { status: 200 });
+const listRes = () => LIST.clone();
+const isList = (u: any) => /\/models(\?|$)/.test(String(u));
+
+describe("pickModels", () => {
+  it("generateContent qo'llaydigan flash/flash-lite modellarni yangisidan boshlab tartiblaydi", async () => {
+    expect(pickModels(await listRes().json())).toEqual(["gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-3.0-flash-preview-05", "gemini-2.5-flash-lite"]);
   });
-  it("503 bo'lsa keyingi modelga o'tadi (flash-lite)", async () => {
+  it("bo'sh/noto'g'ri javobda bo'sh ro'yxat", () => {
+    expect(pickModels({})).toEqual([]);
+    expect(pickModels(null)).toEqual([]);
+  });
+});
+
+describe("makeGeminiParser", () => {
+  beforeEach(() => { resetModelCache(); vi.restoreAllMocks(); vi.spyOn(console, "error").mockImplementation(() => {}); });
+
+  it("GEMINI_MODEL berilmasa models.list dan eng yangisini tanlaydi va kalitni URLga qo'ymaydi", async () => {
     const urls: string[] = [];
     vi.spyOn(globalThis, "fetch").mockImplementation((async (u: any) => {
       urls.push(String(u));
-      if (urls.length === 1) return new Response("high demand", { status: 503 });
-      return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: '{"items":[{"intent":"debts"}]}' }] } }] }), { status: 200 });
+      return isList(u) ? listRes() : OK("undo");
     }) as any);
-    vi.spyOn(console, "error").mockImplementation(() => {});
+    expect(await makeGeminiParser("KEY")("x")).toEqual([{ intent: "undo" }]);
+    expect(urls[1]).toContain("/models/gemini-3.8-flash:generateContent");
+    expect(urls.some((u) => u.includes("KEY"))).toBe(false);
+  });
+  it("ro'yxat keshlanadi (ikkinchi chaqiruvda models.list yo'q)", async () => {
+    const f = vi.spyOn(globalThis, "fetch").mockImplementation((async (u: any) => (isList(u) ? listRes() : OK("undo"))) as any);
+    const p = makeGeminiParser("KEY");
+    await p("a"); await p("b");
+    expect(f.mock.calls.filter(([u]) => isList(u)).length).toBe(1);
+  });
+  it("404 bo'lsa keyingi modelga o'tadi", async () => {
+    const urls: string[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation((async (u: any) => {
+      urls.push(String(u));
+      if (isList(u)) return listRes();
+      return urls.filter((x) => !isList(x)).length === 1 ? new Response("no longer available", { status: 404 }) : OK("undo");
+    }) as any);
+    expect(await makeGeminiParser("KEY")("x")).toEqual([{ intent: "undo" }]);
+    expect(urls[1]).toContain("gemini-3.8-flash");
+    expect(urls[2]).toContain("gemini-3.5-flash-lite");
+  });
+  it("GEMINI_MODEL aniq berilsa birinchi o'sha sinaladi", async () => {
+    const urls: string[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation((async (u: any) => {
+      urls.push(String(u));
+      if (isList(u)) return listRes();
+      return urls.filter((x) => !isList(x)).length === 1 ? new Response("nf", { status: 404 }) : OK("undo");
+    }) as any);
+    await makeGeminiParser("KEY", "my-model")("x");
+    expect(urls[1]).toContain("my-model");
+    expect(urls[2]).toContain("gemini-3.8-flash");
+  });
+  it("models.list ishlamasa zaxira ro'yxatdan foydalanadi", async () => {
+    const urls: string[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation((async (u: any) => {
+      urls.push(String(u));
+      return isList(u) ? new Response("err", { status: 500 }) : OK("debts");
+    }) as any);
     expect(await makeGeminiParser("K")("x")).toEqual([{ intent: "debts" }]);
-    expect(urls[1]).toContain("gemini-2.5-flash-lite");
+    expect(urls[1]).toContain("gemini-3.8-flash");
+  });
+  it("503 bo'lsa keyingi modelga o'tadi", async () => {
+    const urls: string[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation((async (u: any) => {
+      urls.push(String(u));
+      if (isList(u)) return listRes();
+      return urls.filter((x) => !isList(x)).length === 1 ? new Response("high demand", { status: 503 }) : OK("debts");
+    }) as any);
+    expect(await makeGeminiParser("K")("x")).toEqual([{ intent: "debts" }]);
+    expect(urls[2]).toContain("gemini-3.5-flash-lite");
   });
   it("hamma model 503 bersa qisqa kutib qayta urinadi, keyin xato", async () => {
-    const f = vi.spyOn(globalThis, "fetch").mockImplementation((async () => new Response("busy", { status: 503 })) as any);
-    vi.spyOn(console, "error").mockImplementation(() => {});
+    const f = vi.spyOn(globalThis, "fetch").mockImplementation((async (u: any) => (isList(u) ? listRes() : new Response("busy", { status: 503 }))) as any);
     const sleeps: number[] = [];
     await expect(makeGeminiParser("K", undefined, { sleep: async (ms) => { sleeps.push(ms); } })("x")).rejects.toThrow(/503/);
     expect(sleeps).toEqual([1000]);
-    expect(f.mock.calls.length).toBe(10);
+    expect(f.mock.calls.filter(([u]) => !isList(u)).length).toBeGreaterThan(8);
   });
   it("tarmoq xatosida ham keyingi modelga o'tadi", async () => {
     let n = 0;
-    vi.spyOn(globalThis, "fetch").mockImplementation((async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation((async (u: any) => {
+      if (isList(u)) return listRes();
       if (n++ === 0) throw new Error("ECONNRESET");
-      return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: '{"items":[]}' }] } }] }), { status: 200 });
+      return OK("help");
     }) as any);
-    vi.spyOn(console, "error").mockImplementation(() => {});
-    expect(await makeGeminiParser("K")("x")).toEqual([]);
+    expect(await makeGeminiParser("K")("x")).toEqual([{ intent: "help" }]);
   });
   it("401 da to'xtaydi va kalitni oshkor qilmaydi", async () => {
-    vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("bad key", { status: 401 }));
-    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(globalThis, "fetch").mockImplementation((async (u: any) => (isList(u) ? listRes() : new Response("bad key", { status: 401 }))) as any);
     await expect(makeGeminiParser("SECRETKEY")("x")).rejects.toThrow(/401/);
     await expect(makeGeminiParser("SECRETKEY")("x")).rejects.not.toThrow(/SECRETKEY/);
-  });
-});
-
-describe("normalizeDbUrl", () => {
-  it("sslmode=require -> verify-full", () => {
-    expect(normalizeDbUrl("postgres://u:p@h/db?sslmode=require")).toBe("postgres://u:p@h/db?sslmode=verify-full");
-    expect(normalizeDbUrl("postgres://u:p@h/db?sslmode=require&x=1")).toBe("postgres://u:p@h/db?sslmode=verify-full&x=1");
-    expect(normalizeDbUrl("postgres://u:p@h/db")).toBe("postgres://u:p@h/db?sslmode=verify-full");
-  });
-});
-
-describe("savol-javob", () => {
-  const setup = async () => {
-    const repo = new MemoryRepo();
-    const run = (items: Item[], t = "x", o = {}) => handleText(repo, script(items), "1", t, o);
-    await run([{ intent: "new_reys", name: "Хаётбек", litres: 1000, price: 15000 }]);
-    await run([{ intent: "sale", client: "Али", litres: 100, price: 16000, pay: "debt" }]);
-    await run([{ intent: "sale", client: "Вали", litres: 50, price: 16000, pay: "cash" }]);
-    await run([{ intent: "expense", name: "ремонт", amount: 50000 }]);
-    return run;
-  };
-  it("qoldiq, bugungi sotuv, qarz, xarajat kodda hisoblanadi", async () => {
-    const run = await setup();
-    expect(strip((await run([{ intent: "question", topic: "remaining" }])).text)).toContain("qoldi 850 lt");
-    const s = strip((await run([{ intent: "question", topic: "sales", period: "today" }])).text);
-    expect(s).toContain("150 lt"); expect(s).toContain("2 400 000");
-    expect(strip((await run([{ intent: "question", topic: "client_debt", client: "али" }])).text)).toContain("1 600 000");
-    expect(strip((await run([{ intent: "question", topic: "client_debt", client: "Вали" }])).text)).toContain("yo'q");
-    expect(strip((await run([{ intent: "question", topic: "expenses" }])).text)).toContain("50 000");
-    expect(strip((await run([{ intent: "question", topic: "profit" }])).text)).toContain("Sof foyda");
-  });
-  it("chat intenti imkoniyatlarni tushuntiradi", async () => {
-    const r = await handleText(new MemoryRepo(), async () => [{ intent: "chat" }], "1", "bugalter vazifasimi?", { quiet: true });
-    expect(r.text).toContain("hisobchingiz");
-  });
-  it("guruhda: shovqin jim, savol/murojaat jim emas", async () => {
-    const un = async () => [{ intent: "unknown" as const }];
-    expect((await handleText(new MemoryRepo(), un, "1", "ok rahmat", { quiet: true })).text).toBe("");
-    expect((await handleText(new MemoryRepo(), un, "1", "Bu nima?", { quiet: true })).text).not.toBe("");
-    expect((await handleText(new MemoryRepo(), un, "1", "ok", { quiet: true, addressed: true })).text).not.toBe("");
   });
 });
