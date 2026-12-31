@@ -54,3 +54,22 @@ describe("guruh", () => {
       expect(await processUpdate(u, repo, p, env)).toBeNull();
   });
 });
+
+describe("/id", () => {
+  const run = (text: string, allowed?: string) =>
+    processUpdate(msg(text), new MemoryRepo(), parser([]), { ...env, allowedChatIds: allowed });
+  it("ruxsat ro'yxatida bo'lmasa ham chat va user ID qaytaradi", async () => {
+    const out = await run("/id", "999");
+    expect(out?.chatId).toBe(G);
+    expect(out?.reply.text).toContain(String(G));
+    expect(out?.reply.text).toContain("7");
+  });
+  it("/id@bot ishlaydi, boshqa botniki jim", async () => {
+    expect((await run("/id@hisob_bot", "999"))?.reply.text).toContain(String(G));
+    expect(await run("/id@boshqa_bot", "999")).toBeNull();
+  });
+  it("boshqa buyruqlar ro'yxatdan o'tmasa jim", async () => {
+    expect(await run("/help", "999")).toBeNull();
+    expect(await run("/idx", "999")).toBeNull();
+  });
+});
