@@ -44,7 +44,7 @@ Foyda: sotilganiga foyda = tushum − sotilgan litr × tannarx; qolgan tovar qiy
 - Botni guruhga qo'shing. BotFather → `/mybots` → bot → Bot Settings → Group Privacy → **Turn off** (aks holda bot oddiy matnlarni ko'rmaydi, faqat `/buyruq`larni).
 - Guruhdagi barcha a'zolar bitta umumiy hisobni yuritadi (hisob guruh ID'siga bog'langan).
 - Guruhda bot tushunmagan oddiy suhbatga javob bermaydi (jim turadi).
-- Guruh ID'ni bilish uchun vaqtincha `ALLOWED_CHAT_IDS`ni bo'sh qoldirib, Vercel loglarida yoki @RawDataBot orqali ko'ring.
+- Guruh ID'ni bilish uchun guruhda `/id` yozing: bot chat ID va sizning user ID'ingizni qaytaradi. `/id` `ALLOWED_CHAT_IDS`dan oldin ishlaydi (ro'yxatda bo'lmasa ham), boshqa hech narsa ko'rsatmaydi.
 
 ## Dev
 ```
